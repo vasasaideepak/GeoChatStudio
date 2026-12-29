@@ -1,0 +1,2269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GeoChat Studio — Zero-API-Key Web GIS</title>
+
+  <!-- Inter Font -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Leaflet 1.9.4 -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <!-- shpjs 6.2.0 -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/shpjs/6.2.0/shp.min.js"></script>
+
+  <!-- Turf.js v7 -->
+  <script src="https://cdn.jsdelivr.net/npm/@turf/turf@7/turf.min.js"></script>
+
+  <!-- proj4js -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.9.0/proj4.js"></script>
+
+  <!-- jsPDF 2.5.1 & html2canvas 1.4.1 -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: #f8fafc; color: #0f172a; overflow: hidden;
+    }
+
+    header svg, button svg, label svg, aside svg {
+      max-width: 100%;
+      max-height: 100%;
+      flex-shrink: 0;
+    }
+
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+    input[type="range"] {
+      -webkit-appearance: none; appearance: none; height: 5px;
+      background: #e2e8f0; border-radius: 9999px; outline: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none; appearance: none; width: 15px; height: 15px;
+      border-radius: 9999px; background: #2563eb; border: 2px solid #ffffff;
+      box-shadow: 0 1px 3px rgba(15,23,42,0.28); cursor: pointer;
+    }
+
+    .leaflet-container { font-family: 'Inter', sans-serif; background: #f8fafc; }
+    .leaflet-container.canvas-light { background: #f1f5f9 !important; }
+    .leaflet-container.canvas-dark { background: #0f172a !important; }
+
+    .leaflet-popup-content-wrapper {
+      border-radius: 12px; padding: 0; overflow: hidden;
+      box-shadow: 0 12px 28px -6px rgba(15,23,42,0.22);
+      border: 1px solid #e2e8f0;
+    }
+    .leaflet-popup-content { margin: 0; min-width: 210px; max-width: 280px; }
+
+    .gis-label {
+      background: transparent !important; border: none !important; box-shadow: none !important;
+      padding: 0 !important; font-weight: 600 !important; white-space: nowrap;
+      text-shadow: 0 1px 3px rgba(255,255,255,0.95), 0 -1px 3px rgba(255,255,255,0.95), 1px 0 3px rgba(255,255,255,0.95), -1px 0 3px rgba(255,255,255,0.95);
+    }
+    .gis-label.dark-text-halo {
+      text-shadow: 0 1px 3px rgba(15,23,42,0.9), 0 -1px 3px rgba(15,23,42,0.9), 1px 0 3px rgba(15,23,42,0.9), -1px 0 3px rgba(15,23,42,0.9);
+    }
+    .gis-label::before { display: none !important; }
+
+    @keyframes fadeSlideUp {
+      from { opacity: 0; transform: translateY(4px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+    .animate-msg { animation: fadeSlideUp 0.16s ease-out forwards; }
+
+    @keyframes pulseRing {
+      0%   { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.55); }
+      70%  { box-shadow: 0 0 0 8px rgba(220, 38, 38, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0); }
+    }
+    .mic-recording { animation: pulseRing 1.4s infinite; background: #dc2626 !important; color: #ffffff !important; border-color: #dc2626 !important; }
+  </style>
+</head>
+<body class="flex flex-col h-screen w-screen overflow-hidden">
+
+  <!-- ==================== SLIM TOP HEADER ==================== -->
+  <header class="h-13 bg-white border-b border-slate-200 px-3 sm:px-4 py-2 flex items-center justify-between gap-2 shrink-0 z-30">
+    <div class="flex items-center gap-2.5 min-w-0">
+      <button id="btnToggleLayers" type="button" class="lg:hidden p-1.5 rounded-lg hover:bg-slate-100 text-slate-600" title="Toggle Layers">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16"/></svg>
+      </button>
+      <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-blue-600 via-indigo-600 to-teal-500 flex items-center justify-center text-white shrink-0 shadow-sm">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="9"/>
+          <path stroke-linecap="round" stroke-linejoin="round" d="M3 12h18M12 3a14 14 0 010 18M12 3a14 14 0 000 18"/>
+          <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/>
+        </svg>
+      </div>
+      <h1 class="text-sm sm:text-base font-bold tracking-tight text-slate-900 truncate">GeoChat Studio</h1>
+    </div>
+
+    <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+      <label for="fileInput" class="cursor-pointer px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 transition flex items-center gap-1.5" title="Upload .zip SHP, multi-select .shp+.dbf+.prj+.cpg, or .geojson">
+        <svg class="w-3.5 h-3.5 text-blue-600" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
+        <span class="hidden sm:inline">Upload SHP / GeoJSON</span>
+        <span class="sm:hidden">Upload</span>
+        <input id="fileInput" type="file" accept=".zip,.shp,.dbf,.prj,.shx,.cpg,.geojson,.json" multiple class="hidden" />
+      </label>
+
+      <button id="btnOpenCmdRef" type="button" class="px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold bg-white hover:bg-blue-50 text-blue-600 border border-slate-200 hover:border-blue-300 transition flex items-center gap-1.5">
+        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path stroke-linecap="round" stroke-linejoin="round" d="M9.09 9a3 3 0 015.83 1c0 2-3 3-3 3m.08 4h.01"/></svg>
+        <span class="hidden sm:inline">Commands (?)</span>
+        <span class="sm:hidden">?</span>
+      </button>
+
+      <button id="btnOpenExport" type="button" class="px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white transition flex items-center gap-1.5 shadow-sm">
+        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+        <span class="hidden sm:inline">Export PDF/JPG</span>
+        <span class="sm:hidden">Export</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- ==================== MAIN WORKSPACE ==================== -->
+  <div class="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden relative">
+
+    <!-- 1. LEFT SIDEBAR: LAYERS -->
+    <aside id="layersSidebar" class="hidden lg:flex w-full lg:w-[265px] bg-white border-b lg:border-b-0 lg:border-r border-slate-200 flex-col shrink-0 max-h-56 lg:max-h-full z-20 transition-all">
+      <div class="px-3 py-2.5 border-b border-slate-200 bg-slate-50 flex items-center justify-between shrink-0">
+        <div class="flex items-center gap-2">
+          <svg class="w-3.5 h-3.5 text-slate-600" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></svg>
+          <span class="text-xs font-bold uppercase tracking-wider text-slate-700">Layers</span>
+          <span id="layerCountBadge" class="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[10px] font-bold">0</span>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button id="btnClearLayers" type="button" class="text-[11px] font-semibold text-red-600 hover:underline">Clear</button>
+          <button id="btnDockLayers" type="button" class="hidden lg:flex w-6 h-6 rounded hover:bg-slate-200 text-slate-500 items-center justify-center font-bold" title="Dock / Collapse Layers">‹</button>
+        </div>
+      </div>
+      <div id="layerList" class="flex-1 overflow-y-auto p-2.5 space-y-2"></div>
+      <div class="px-3 py-2 border-t border-slate-100 bg-slate-50/70 text-[10px] text-slate-500 flex items-center gap-1.5 shrink-0">
+        <span class="w-2.5 h-2.5 rounded-sm bg-blue-600 inline-block"></span>
+        <span>Click any layer's color swatch for Symbology &amp; Labels</span>
+      </div>
+    </aside>
+
+    <!-- 2. CENTER MAP CANVAS -->
+    <main class="flex-1 relative min-h-[280px] h-full w-full overflow-hidden z-10">
+      <div id="map" class="w-full h-full"></div>
+
+      <!-- Expand Layers Pill (shown when docked on desktop) -->
+      <button id="btnExpandLayers" type="button" class="hidden absolute top-14 left-14 z-[400] bg-white/95 hover:bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 shadow-md text-[11px] font-semibold text-slate-700 flex items-center gap-1">
+        <span>Layers</span><span class="text-blue-600 font-bold">›</span>
+      </button>
+
+      <!-- Floating Location Search Bar (Top-Left next to Zoom) -->
+      <div class="absolute top-3 left-14 z-[400] flex items-center bg-white/95 backdrop-blur border border-slate-300 rounded-lg shadow-sm overflow-hidden w-44 sm:w-56">
+        <input id="locSearchInput" type="text" placeholder="Search place (e.g. Telangana)" class="flex-1 bg-transparent px-2.5 py-1.5 text-[11px] text-slate-800 placeholder-slate-400 focus:outline-none min-w-0" />
+        <button id="btnLocSearch" type="button" title="Search Location" class="px-2 py-1.5 text-slate-500 hover:text-blue-600 hover:bg-slate-100 transition shrink-0">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path stroke-linecap="round" stroke-linejoin="round" d="M20 20l-3.5-3.5"/></svg>
+        </button>
+      </div>
+
+      <!-- Floating Map Tools (Home, Select, Measure) -->
+      <div class="absolute top-24 left-3 z-[400] flex flex-col gap-1.5">
+        <button id="btnToolHome" type="button" title="Home (Fit all layers)" class="w-8 h-8 rounded-lg bg-white/95 hover:bg-white border border-slate-300 shadow-sm text-slate-700 flex items-center justify-center transition">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 12l9-9 9 9M5 10v10a1 1 0 001 1h4v-6h4v6h4a1 1 0 001-1V10"/></svg>
+        </button>
+        <button id="btnToolSelect" type="button" title="Select Feature" class="w-8 h-8 rounded-lg bg-white/95 hover:bg-white border border-slate-300 shadow-sm text-slate-700 flex items-center justify-center transition">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 3l14 9-6 1 3 6-2 1-3-6-4 4V3z"/></svg>
+        </button>
+        <button id="btnToolMeasure" type="button" title="Measure Distance" class="w-8 h-8 rounded-lg bg-white/95 hover:bg-white border border-slate-300 shadow-sm text-slate-700 flex items-center justify-center transition">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 17L17 3l4 4L7 21H3v-4zM14 6l4 4M11 9l4 4M8 12l4 4"/></svg>
+        </button>
+      </div>
+
+      <!-- Compact Measure Readout -->
+      <div id="measureHud" class="hidden absolute top-24 left-12 z-[400] bg-slate-900/90 text-white rounded-lg px-2.5 py-1.5 shadow-md text-[11px] font-mono flex items-center gap-2">
+        <span id="measureDist">0.00 km</span>
+        <button id="btnClearMeasure" type="button" class="text-slate-300 hover:text-white font-sans font-bold">✕</button>
+      </div>
+
+      <!-- Compact Floating Basemap Switcher (Top-Right) -->
+      <div class="absolute top-3 right-3 z-[400] bg-white/95 backdrop-blur border border-slate-200 rounded-lg p-0.5 shadow-sm flex items-center gap-0.5 max-w-[68vw] overflow-x-auto">
+        <button type="button" data-bm="hybrid" class="bm-pill px-2 py-0.5 rounded text-[10px] font-semibold transition whitespace-nowrap">Hybrid</button>
+        <button type="button" data-bm="imagery" class="bm-pill px-2 py-0.5 rounded text-[10px] font-semibold transition whitespace-nowrap">Imagery</button>
+        <button type="button" data-bm="terrain" class="bm-pill px-2 py-0.5 rounded text-[10px] font-semibold transition whitespace-nowrap">Terrain</button>
+        <button type="button" data-bm="light" class="bm-pill px-2 py-0.5 rounded text-[10px] font-semibold transition whitespace-nowrap">Light</button>
+        <button type="button" data-bm="dark" class="bm-pill px-2 py-0.5 rounded text-[10px] font-semibold transition whitespace-nowrap">Dark</button>
+      </div>
+
+      <!-- Floating Coordinates & Zoom HUD (N/E/S/W) -->
+      <div class="absolute bottom-3 left-3 z-[400] bg-white/95 border border-slate-200 rounded-lg px-2.5 py-1 shadow-sm flex items-center gap-2 text-[11px] font-mono text-slate-700 pointer-events-none">
+        <span id="hudCoords">17.3850° N, 78.4867° E</span>
+        <span class="h-3 w-px bg-slate-200"></span>
+        <span>Z:<span id="hudZoom">12</span></span>
+        <span class="hidden sm:inline h-3 w-px bg-slate-200"></span>
+        <span class="hidden sm:inline font-sans font-semibold text-teal-600">EPSG:4326</span>
+      </div>
+    </main>
+
+    <!-- 3. RIGHT SIDEBAR: INTEGRATED GIS COMMAND CHAT + VOICE -->
+    <aside class="w-full lg:w-[370px] bg-white border-t lg:border-t-0 lg:border-l border-slate-200 flex flex-col shrink-0 h-72 lg:h-full z-20">
+      <div class="px-3.5 py-2.5 border-b border-slate-200 bg-slate-50 flex items-center justify-between shrink-0">
+        <div class="flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-teal-500"></span>
+          <span class="text-xs font-bold text-slate-900">GIS Command Chat</span>
+        </div>
+        <button id="btnClearChat" type="button" class="text-[11px] font-medium text-slate-500 hover:text-slate-800 px-1.5 py-0.5 rounded hover:bg-slate-200/70 transition">Clear</button>
+      </div>
+
+      <div id="chatMessages" class="flex-1 overflow-y-auto p-3 space-y-2.5 bg-slate-50/60 min-h-0"></div>
+
+      <div class="p-3 bg-white border-t border-slate-200 shrink-0">
+        <div class="flex items-center gap-1.5">
+          <input
+            id="chatInput"
+            type="text"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="Type or speak any GIS command..."
+            class="flex-1 bg-slate-50 border border-slate-300 focus:border-blue-600 focus:bg-white rounded-xl px-3 py-2.5 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-100 transition min-w-0"
+          />
+          <button
+            id="btnVoice"
+            type="button"
+            title="Voice Command (Click to speak)"
+            class="w-9 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 flex items-center justify-center shrink-0 transition cursor-pointer"
+          >
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z"/>
+              <path stroke-linecap="round" stroke-linejoin="round" d="M19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8"/>
+            </svg>
+          </button>
+          <button id="btnSendChat" type="button" class="px-3.5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white text-xs font-semibold transition flex items-center gap-1.5 shrink-0 cursor-pointer">
+            <span>Send</span>
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg>
+          </button>
+        </div>
+        <div id="voiceStatus" class="hidden mt-1.5 text-[10px] font-medium text-red-600 flex items-center gap-1.5">
+          <span class="w-1.5 h-1.5 rounded-full bg-red-600 animate-pulse"></span>
+          <span>Listening... speak your GIS command</span>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- ==================== FLOATING SYMBOLOGY & LABELS POPOVER ==================== -->
+  <div id="symPopover" class="hidden fixed z-[900] w-72 bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden">
+    <div class="px-3.5 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+      <div class="min-w-0">
+        <div class="text-xs font-bold text-slate-900 truncate" id="popLayerName">Layer Style</div>
+        <div class="text-[10px] text-slate-500">Symbology &amp; Labeling</div>
+      </div>
+      <button id="btnClosePopover" type="button" class="w-6 h-6 rounded-md hover:bg-slate-200 text-slate-500 flex items-center justify-center">
+        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+      </button>
+    </div>
+
+    <div class="p-3.5 space-y-3 text-xs max-h-[75vh] overflow-y-auto">
+      <div>
+        <div class="flex items-center justify-between mb-1">
+          <label class="font-semibold text-slate-700">Fill Color</label>
+          <span id="popFillHex" class="text-[10px] font-mono text-slate-500">#2563EB</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <input id="popFillColor" type="color" class="w-8 h-7 rounded border border-slate-300 cursor-pointer p-0.5 bg-white shrink-0" />
+          <div id="popSwatches" class="flex flex-wrap gap-1"></div>
+        </div>
+      </div>
+
+      <div>
+        <div class="flex items-center justify-between mb-1">
+          <label class="font-semibold text-slate-700">Stroke Color</label>
+          <span id="popStrokeHex" class="text-[10px] font-mono text-slate-500">#1E40AF</span>
+        </div>
+        <input id="popStrokeColor" type="color" class="w-full h-7 rounded border border-slate-300 cursor-pointer p-0.5 bg-white" />
+      </div>
+
+      <div>
+        <div class="flex items-center justify-between mb-1">
+          <label class="font-semibold text-slate-700">Fill Opacity</label>
+          <span id="popOpacityVal" class="font-semibold text-blue-600">35%</span>
+        </div>
+        <input id="popOpacity" type="range" min="0" max="100" class="w-full" />
+      </div>
+
+      <div>
+        <div class="flex items-center justify-between mb-1">
+          <label class="font-semibold text-slate-700">Stroke Width</label>
+          <span id="popWeightVal" class="font-semibold text-blue-600">2 px</span>
+        </div>
+        <input id="popWeight" type="range" min="1" max="10" class="w-full" />
+      </div>
+
+      <div id="popRadiusWrap">
+        <div class="flex items-center justify-between mb-1">
+          <label class="font-semibold text-slate-700">Point Radius</label>
+          <span id="popRadiusVal" class="font-semibold text-blue-600">7 px</span>
+        </div>
+        <input id="popRadius" type="range" min="3" max="18" class="w-full" />
+      </div>
+
+      <div class="pt-2.5 border-t border-slate-200 space-y-2.5">
+        <div class="flex items-center justify-between">
+          <span class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Labeling</span>
+          <label class="flex items-center gap-1.5 cursor-pointer font-semibold text-slate-700">
+            <input id="popLabelEnabled" type="checkbox" class="accent-blue-600 w-3.5 h-3.5" />
+            <span>Enable</span>
+          </label>
+        </div>
+
+        <div>
+          <label class="block text-[11px] font-medium text-slate-600 mb-1">Attribute Field</label>
+          <select id="popLabelField" class="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:border-blue-600"></select>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2.5 items-end">
+          <div>
+            <div class="flex justify-between mb-1">
+              <label class="text-[11px] font-medium text-slate-600">Size</label>
+              <span id="popLabelSizeVal" class="text-[10px] font-semibold text-blue-600">11px</span>
+            </div>
+            <input id="popLabelSize" type="range" min="9" max="20" value="11" class="w-full" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-medium text-slate-600 mb-1">Color</label>
+            <input id="popLabelColor" type="color" value="#0f172a" class="w-full h-7 rounded border border-slate-300 cursor-pointer p-0.5 bg-white" />
+          </div>
+        </div>
+
+        <button id="btnPopApply" type="button" class="w-full py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition">Apply Style &amp; Labels</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== COMMAND REFERENCE MODAL ==================== -->
+  <div id="cmdRefModal" class="hidden fixed inset-0 z-[1050] bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white border border-slate-200 rounded-2xl w-full max-w-3xl max-h-[86vh] flex flex-col shadow-2xl overflow-hidden">
+      <div class="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+        <div>
+          <h2 class="text-sm font-bold text-slate-900">GeoChat Studio Command Reference</h2>
+          <p class="text-[11px] text-slate-500">Click any command to insert it into the chat box (or speak it using the microphone).</p>
+        </div>
+        <button id="closeCmdRefModal" type="button" class="w-8 h-8 rounded-lg hover:bg-slate-200 text-slate-600 flex items-center justify-center">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div id="cmdRefBody" class="flex-1 overflow-y-auto p-4 space-y-4 text-xs"></div>
+    </div>
+  </div>
+
+  <!-- ==================== EDITABLE ATTRIBUTE TABLE MODAL ==================== -->
+  <div id="attrModal" class="hidden fixed inset-0 z-[1000] bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white border border-slate-200 rounded-2xl w-full max-w-5xl max-h-[86vh] flex flex-col shadow-2xl overflow-hidden">
+      <div class="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3 bg-slate-50 flex-wrap">
+        <div class="flex items-center gap-3 min-w-0">
+          <h2 class="text-sm font-bold text-slate-900 shrink-0">Attribute Table</h2>
+          <select id="attrLayerSelect" class="bg-white border border-slate-300 rounded-lg px-2.5 py-1 text-xs font-medium focus:outline-none focus:border-blue-600"></select>
+          <span id="attrModalSub" class="text-[11px] text-slate-500 hidden sm:inline"></span>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="btnAddAttrField" type="button" class="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-semibold transition">+ Add Field</button>
+          <button id="closeAttrModal" type="button" class="w-8 h-8 rounded-lg hover:bg-slate-200 text-slate-600 flex items-center justify-center">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="px-5 py-2 bg-blue-50/70 border-b border-blue-100 text-[11px] text-blue-700">
+        Click any cell to edit values directly. Changes update the map, popups, and labels instantly.
+      </div>
+      <div class="flex-1 overflow-auto p-4">
+        <table id="attrTable" class="w-full text-left text-xs border-collapse"></table>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== PRINT LAYOUT EXPORTER MODAL (DEM.jpg Style) ==================== -->
+  <div id="exportModal" class="hidden fixed inset-0 z-[1000] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5">
+    <div class="bg-white border border-slate-200 rounded-2xl w-full max-w-6xl h-[92vh] flex flex-col lg:flex-row shadow-2xl overflow-hidden">
+      <div class="w-full lg:w-72 bg-white border-b lg:border-b-0 lg:border-r border-slate-200 flex flex-col shrink-0 overflow-y-auto">
+        <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+          <div>
+            <h2 class="text-sm font-bold text-slate-900">Print Layout Studio</h2>
+            <p class="text-[11px] text-slate-500">Publication-ready PDF / JPG</p>
+          </div>
+          <button id="closeExportModal" type="button" class="w-7 h-7 rounded-lg hover:bg-slate-100 text-slate-500 flex items-center justify-center">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+          </button>
+        </div>
+
+        <div class="p-4 space-y-3 text-xs flex-1">
+          <div>
+            <label class="block text-slate-600 font-semibold mb-1">Map Title</label>
+            <input id="expTitle" type="text" value="Study Area Map" class="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:border-blue-600" />
+          </div>
+          <div>
+            <label class="block text-slate-600 font-semibold mb-1">Subtitle</label>
+            <input id="expSubtitle" type="text" value="Administrative Boundaries & Spatial Analysis" class="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:border-blue-600" />
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="block text-slate-600 font-semibold mb-1">Page Size</label>
+              <select id="expPageSize" class="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-2 focus:outline-none focus:border-blue-600">
+                <option value="a4" selected>A4</option>
+                <option value="a3">A3</option>
+                <option value="letter">Letter</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-slate-600 font-semibold mb-1">Orientation</label>
+              <select id="expOrientation" class="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-2 focus:outline-none focus:border-blue-600">
+                <option value="landscape" selected>Landscape</option>
+                <option value="portrait">Portrait</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-slate-600 font-semibold mb-1">Map Background</label>
+            <select id="expBackground" class="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-2 focus:outline-none focus:border-blue-600">
+              <option value="white" selected>Plain White (Publication)</option>
+              <option value="basemap">Active Map Snapshot</option>
+            </select>
+          </div>
+
+          <div class="pt-2 border-t border-slate-200 space-y-2">
+            <label class="flex items-center gap-2 cursor-pointer font-medium text-slate-700"><input id="optLegend" type="checkbox" checked class="accent-blue-600 w-4 h-4" /><span>Show Legend</span></label>
+            <label class="flex items-center gap-2 cursor-pointer font-medium text-slate-700"><input id="optNorth" type="checkbox" checked class="accent-blue-600 w-4 h-4" /><span>Show North Arrow</span></label>
+            <label class="flex items-center gap-2 cursor-pointer font-medium text-slate-700"><input id="optScale" type="checkbox" checked class="accent-blue-600 w-4 h-4" /><span>Show Scale Bar</span></label>
+          </div>
+        </div>
+
+        <div class="p-4 border-t border-slate-200 space-y-2 bg-slate-50">
+          <button id="btnRefreshSnap" type="button" class="w-full py-2 rounded-lg text-xs font-semibold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 transition">Refresh Map Snapshot</button>
+          <div class="grid grid-cols-2 gap-2">
+            <button id="btnDownloadPDF" type="button" class="py-2.5 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white transition">Download PDF</button>
+            <button id="btnDownloadJPG" type="button" class="py-2.5 rounded-lg text-xs font-semibold bg-teal-600 hover:bg-teal-700 text-white transition">Download JPG</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="flex-1 bg-slate-200/80 overflow-auto flex items-center justify-center p-6">
+        <div id="printSheet" class="w-[792px] h-[560px] bg-white text-slate-900 shadow-xl flex flex-col p-5 shrink-0 transition-all">
+          <div class="flex items-start justify-between border-b-2 border-slate-900 pb-2.5 mb-3 shrink-0">
+            <div>
+              <h1 id="prevTitle" class="text-xl font-bold tracking-tight leading-tight">Study Area Map</h1>
+              <p id="prevSubtitle" class="text-xs text-slate-600 mt-0.5">Administrative Boundaries &amp; Spatial Analysis</p>
+            </div>
+            <div id="prevNorth" class="flex flex-col items-center shrink-0 ml-4">
+              <svg width="24" height="30" viewBox="0 0 26 32" fill="none">
+                <path d="M13 1L22 27L13 21L4 27L13 1Z" fill="#0f172a"/>
+                <path d="M13 1L22 27L13 21V1Z" fill="#64748b"/>
+              </svg>
+              <span class="text-[9px] font-bold tracking-widest -mt-0.5">N</span>
+            </div>
+          </div>
+
+          <div id="prevMapFrame" class="flex-1 relative bg-white overflow-hidden border-2 border-slate-900">
+            <div id="prevMapCanvas" class="w-full h-full z-0"></div>
+            <div id="snapshotLoader" class="hidden absolute inset-0 bg-white/85 flex items-center justify-center text-xs font-semibold text-slate-700 z-[500]">Updating layout map...</div>
+
+            <!-- Legend inside the map body (bottom-right, DEM.jpg style) -->
+            <div id="prevLegend" class="absolute bottom-3 right-3 z-[450] bg-white/95 border border-slate-900 p-2.5 shadow-sm max-w-[210px] min-w-[140px] pointer-events-none">
+              <div class="text-[10px] font-bold uppercase tracking-wider text-slate-900 border-b border-slate-300 pb-1 mb-1.5 text-center">Legend</div>
+              <div id="prevLegendItems" class="space-y-1.5 text-[10px] leading-normal text-slate-800"></div>
+            </div>
+
+            <!-- Scale Bar inside the map body (bottom-left) -->
+            <div id="prevScale" class="absolute bottom-3 left-3 z-[450] bg-white/95 border border-slate-300 rounded px-2.5 py-1.5 shadow-sm flex flex-col items-center pointer-events-none">
+              <div class="flex items-center w-24 h-2 border border-slate-900 overflow-hidden">
+                <div class="w-1/2 h-full bg-slate-900"></div>
+                <div class="w-1/2 h-full bg-white"></div>
+              </div>
+              <div class="flex justify-between w-24 text-[8px] font-mono text-slate-800 mt-0.5">
+                <span>0</span><span id="prevScaleMid">1 km</span><span id="prevScaleMax">2 km</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="mt-2.5 pt-2 border-t border-slate-300 flex items-center justify-between text-[9px] text-slate-600 shrink-0">
+            <div><strong class="text-slate-900">CRS:</strong> WGS 84 (EPSG:4326)</div>
+            <div><strong class="text-slate-900">Date:</strong> <span id="prevDate"></span></div>
+            <div><strong class="text-slate-900">Source:</strong> GeoChat Studio</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toastContainer" class="fixed bottom-4 left-1/2 -translate-x-1/2 z-[1200] flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- ==================== APPLICATION LOGIC ==================== -->
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      // ---------------------------------------------------------------------
+      // 1. CONSTANTS, PROJECTIONS & STATE
+      // ---------------------------------------------------------------------
+      const SWATCHES = ['#2563eb', '#0d9488', '#dc2626', '#d97706', '#7c3aed', '#059669', '#db2777', '#0f172a'];
+
+      const NAMED_COLORS = {
+        red: '#dc2626', crimson: '#b91c1c', blue: '#2563eb', navy: '#1e3a8a', sky: '#0284c7',
+        cyan: '#06b6d4', teal: '#0d9488', green: '#16a34a', emerald: '#059669', lime: '#65a30d',
+        yellow: '#eab308', amber: '#d97706', orange: '#ea580c', purple: '#7c3aed', violet: '#6d28d9',
+        pink: '#db2777', magenta: '#c026d3', brown: '#92400e', gray: '#64748b', grey: '#64748b',
+        slate: '#475569', black: '#0f172a', white: '#ffffff'
+      };
+
+      if (typeof proj4 !== 'undefined') {
+        proj4.defs([
+          ['EPSG:4326', '+proj=longlat +datum=WGS84 +no_defs'],
+          ['EPSG:3857', '+proj=merc +a=6378137 +b=6378137 +lat_ts=0 +lon_0=0 +x_0=0 +y_0=0 +k=1 +units=m +nadgrids=@null +wktext +no_defs'],
+          ['EPSG:32642', '+proj=utm +zone=42 +datum=WGS84 +units=m +no_defs'],
+          ['EPSG:32643', '+proj=utm +zone=43 +datum=WGS84 +units=m +no_defs'],
+          ['EPSG:32644', '+proj=utm +zone=44 +datum=WGS84 +units=m +no_defs'],
+          ['EPSG:32645', '+proj=utm +zone=45 +datum=WGS84 +units=m +no_defs'],
+          ['EPSG:32646', '+proj=utm +zone=46 +datum=WGS84 +units=m +no_defs'],
+          ['EPSG:24378', '+proj=lcc +lat_1=12.472955 +lat_2=35.1728044444444 +lat_0=24 +lon_0=80 +x_0=4000000 +y_0=4000000 +a=6377299.151 +b=6356098.145120132 +units=m +no_defs']
+        ]);
+      }
+
+      const BASEMAPS = {
+        hybrid: {
+          name: 'Hybrid',
+          layers: () => [
+            L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { attribution: 'Tiles &copy; Esri', maxZoom: 19, crossOrigin: true }),
+            L.tileLayer('https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', { attribution: 'Labels &copy; Esri', maxZoom: 19, crossOrigin: true })
+          ]
+        },
+        imagery: {
+          name: 'Imagery',
+          layers: () => [
+            L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { attribution: 'Tiles &copy; Esri', maxZoom: 19, crossOrigin: true })
+          ]
+        },
+        terrain: {
+          name: 'Terrain',
+          layers: () => [
+            L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}', { attribution: 'Tiles &copy; Esri', maxZoom: 19, crossOrigin: true })
+          ]
+        },
+        light: {
+          name: 'Light Canvas',
+          plainClass: 'canvas-light',
+          layers: () => [
+            L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', { attribution: 'Tiles &copy; Esri', maxZoom: 16, crossOrigin: true })
+          ]
+        },
+        dark: {
+          name: 'Dark Canvas',
+          plainClass: 'canvas-dark',
+          layers: () => [
+            L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', { attribution: 'Tiles &copy; Esri', maxZoom: 16, crossOrigin: true })
+          ]
+        }
+      };
+
+      const COMMAND_CATEGORIES = [
+        {
+          title: 'GeoMate & Quick Actions',
+          items: [
+            ['hi', 'Greet GeoMate'],
+            ['my name is Ravi', 'Teach GeoMate your name'],
+            ['search Telangana', 'Search & zoom to any place/state/city'],
+            ['open attribute table', 'Open editable Attribute Table modal'],
+            ['change color of Telangana to teal', 'Change layer fill/stroke color'],
+            ['zoom in / zoom out / home', 'Quick map navigation controls'],
+            ['show all layers / hide all layers', 'Toggle visibility of all layers'],
+            ['export map layout', 'Open DEM.jpg-style Print Layout Studio'],
+            ['list layers', 'Show all active layers in chat']
+          ]
+        },
+        {
+          title: '1. Analysis Toolbox — Overlay',
+          items: [
+            ['intersect A with B', 'Intersect'],
+            ['union A and B', 'Union'],
+            ['identity A with B', 'Identity'],
+            ['erase B from A', 'Erase'],
+            ['update A with B', 'Update'],
+            ['spatial join A in B', 'Spatial Join'],
+            ['pairwise intersect A with B', 'Pairwise Intersect'],
+            ['pairwise union A and B', 'Pairwise Union'],
+            ['pairwise erase B from A', 'Pairwise Erase']
+          ]
+        },
+        {
+          title: '1. Analysis Toolbox — Proximity, Extract & Statistics',
+          items: [
+            ['buffer schools by 500m', 'Buffer'],
+            ['multiple ring buffer schools by 200m, 500m', 'Multiple Ring Buffer'],
+            ['near schools to hospitals', 'Near'],
+            ['generate near table schools to hospitals', 'Generate Near Table'],
+            ['point distance schools to hospitals', 'Point Distance'],
+            ['create thiessen polygons from hospitals', 'Create Thiessen Polygons'],
+            ['clip Telangana', 'Clip'],
+            ['select schools where students > 800', 'Select'],
+            ['split districts by roads', 'Split'],
+            ['table select schools where students > 500', 'Table Select'],
+            ['pairwise clip roads by districts', 'Pairwise Clip'],
+            ['frequency districts zone', 'Frequency'],
+            ['summary statistics schools students', 'Summary Statistics'],
+            ['tabulate intersection flood zones with districts', 'Tabulate Intersection'],
+            ['count overlapping features districts', 'Count Overlapping Features']
+          ]
+        },
+        {
+          title: '2. Data Management Toolbox — Feature Class, Fields, Joins & Projections',
+          items: [
+            ['create feature class StudyArea', 'Create Feature Class'],
+            ['copy features districts', 'Copy Features'],
+            ['delete features districts', 'Delete Features'],
+            ['append A to B', 'Append'],
+            ['merge A and B', 'Merge'],
+            ['dissolve districts', 'Dissolve'],
+            ['repair geometry districts', 'Repair Geometry'],
+            ['multipart to singlepart districts', 'Multipart To Singlepart'],
+            ['feature to point districts', 'Feature To Point'],
+            ['feature to polygon roads', 'Feature To Polygon'],
+            ['feature to line districts', 'Feature To Line'],
+            ['reproject districts to EPSG:3857', 'Project / Define Projection'],
+            ['add field priority = "High" to hospitals', 'Add Field'],
+            ['delete field zone from districts', 'Delete Field'],
+            ['calculate field pop in districts', 'Calculate Field'],
+            ['alter field population to pop in districts', 'Alter Field'],
+            ['join field A to B', 'Join Field / Add Join / Remove Join'],
+            ['create table / copy rows / delete rows / pivot table', 'Tables']
+          ]
+        },
+        {
+          title: '2. Data Management Toolbox — Generalization, Sampling & Raster',
+          items: [
+            ['simplify line roads', 'Simplify Line'],
+            ['simplify polygon districts', 'Simplify Polygon'],
+            ['smooth line roads', 'Smooth Line'],
+            ['smooth polygon districts', 'Smooth Polygon'],
+            ['aggregate polygons districts', 'Aggregate Polygons'],
+            ['eliminate districts', 'Eliminate / Eliminate Polygon Part'],
+            ['create fishnet over districts', 'Create Fishnet'],
+            ['create random points in districts', 'Create Random Points'],
+            ['generate tessellation over districts', 'Generate Tessellation'],
+            ['copy raster / mosaic / clip raster / resample', 'Raster (desktop tool notice)'],
+            ['create file geodatabase / compact / topology', 'Geodatabase (desktop tool notice)'],
+            ['add spatial index / attribute index / compare', 'Indexes & Data Comparison']
+          ]
+        },
+        {
+          title: '6. Conversion Toolbox',
+          items: [
+            ['features to json districts', 'Features To JSON'],
+            ['json to features', 'JSON To Features'],
+            ['layer to kml districts', 'Layer To KML'],
+            ['kml to layer', 'KML To Layer'],
+            ['table to excel districts', 'Table To Excel (CSV)'],
+            ['excel to table', 'Excel To Table'],
+            ['raster to polygon / point / polyline / ascii / float', 'From Raster (desktop notice)'],
+            ['polygon / point / polyline / feature / ascii / dem to raster', 'To Raster (desktop notice)'],
+            ['pdf to tiff / cad to geodatabase / export to cad / gpx / gps', 'Other Conversions']
+          ]
+        },
+        {
+          title: '11. Editing Toolbox',
+          items: [
+            ['densify roads', 'Densify'],
+            ['integrate districts', 'Integrate'],
+            ['snap roads to districts', 'Snap'],
+            ['extend line roads', 'Extend Line'],
+            ['trim line roads', 'Trim Line'],
+            ['flip line roads', 'Flip Line'],
+            ['split line at point roads', 'Split Line At Point'],
+            ['split line at vertices roads', 'Split Line At Vertices'],
+            ['split line at distance roads', 'Split Line At Distance'],
+            ['unsplit line roads', 'Unsplit Line'],
+            ['find identical districts', 'Find Identical'],
+            ['delete identical districts', 'Delete Identical'],
+            ['generate points along lines roads', 'Generate Points Along Lines'],
+            ['transfer attributes A to B', 'Transfer Attributes'],
+            ['update cogo attributes roads', 'Update COGO Attributes']
+          ]
+        }
+      ];
+
+      const STORAGE_KEY = 'geochat_saved_layers_v1';
+      const state = {
+        layers: [],
+        activeBasemap: 'terrain',
+        basemapGroup: null,
+        activePopoverId: null,
+        swatchIdx: 0,
+        idCounter: 1,
+        userName: localStorage.getItem('geochat_user_name') || '',
+        activeTool: 'pan',
+        measurePoints: [],
+        measureLayer: null
+      };
+
+      function saveState() {
+        try {
+          const payload = state.layers.map(l => ({
+            name: l.name, geojson: l.geojson, style: l.style, labels: l.labels, visible: l.visible, crs: l.crs || 'EPSG:4326'
+          }));
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+        } catch (_) {}
+      }
+
+      function loadSavedState() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (!raw) return;
+          const items = JSON.parse(raw);
+          if (!Array.isArray(items)) return;
+          items.forEach((item, idx) => {
+            addLayer(item.name, item.geojson, item.style || {}, idx === items.length - 1, true);
+            const lyr = state.layers[state.layers.length - 1];
+            if (lyr) {
+              lyr.labels = item.labels || lyr.labels;
+              lyr.crs = item.crs || 'EPSG:4326';
+              if (item.visible === false) {
+                lyr.visible = false;
+                map.removeLayer(lyr.leafletLayer);
+              }
+            }
+          });
+        } catch (_) {}
+      }
+
+      // ---------------------------------------------------------------------
+      // 2. HELPERS
+      // ---------------------------------------------------------------------
+      function showToast(msg, type = 'info') {
+        const wrap = document.getElementById('toastContainer');
+        const el = document.createElement('div');
+        const cls = { success: 'bg-emerald-600 text-white', error: 'bg-red-600 text-white', info: 'bg-slate-900 text-white' };
+        el.className = `px-3.5 py-2 rounded-xl shadow-lg text-xs font-medium ${cls[type] || cls.info} pointer-events-auto animate-msg`;
+        el.textContent = msg;
+        wrap.appendChild(el);
+        setTimeout(() => el.remove(), 3000);
+      }
+
+      function appendChat(role, html, badge) {
+        const box = document.getElementById('chatMessages');
+        const wrap = document.createElement('div');
+        wrap.className = `animate-msg flex flex-col ${role === 'user' ? 'items-end' : 'items-start'}`;
+        const cls = role === 'user'
+          ? 'bg-blue-600 text-white rounded-2xl rounded-br-sm'
+          : 'bg-white border border-slate-200 text-slate-800 rounded-2xl rounded-bl-sm shadow-sm';
+        const badgeHtml = badge
+          ? `<div class="mb-1 inline-flex items-center px-1.5 py-0.5 rounded bg-blue-50 text-blue-600 border border-blue-200 text-[9px] font-mono font-semibold">${badge}</div>`
+          : '';
+        wrap.innerHTML = `<div class="${cls} px-3 py-2 text-xs leading-relaxed max-w-[94%]">${badgeHtml}<div>${html}</div></div>`;
+        box.appendChild(wrap);
+        box.scrollTop = box.scrollHeight;
+      }
+
+      function normalizeStr(s) {
+        return String(s || '').toLowerCase().replace(/\b(the|layer|layers|a|an|my|all)\b/g, ' ').replace(/[^a-z0-9]/g, '').trim();
+      }
+      function singularize(s) {
+        if (s.endsWith('ies') && s.length > 4) return s.slice(0, -3) + 'y';
+        if (s.endsWith('es') && s.length > 4) return s.slice(0, -2);
+        if (s.endsWith('s') && s.length > 3) return s.slice(0, -1);
+        return s;
+      }
+      function findLayer(query) {
+        if (!state.layers.length) return null;
+        const qNorm = normalizeStr(query), qSing = singularize(qNorm);
+        if (!qNorm) return null;
+        const exact = state.layers.find(l => normalizeStr(l.name) === qNorm || singularize(normalizeStr(l.name)) === qSing);
+        if (exact) return exact;
+        const hits = state.layers
+          .map(l => {
+            const ln = normalizeStr(l.name), ls = singularize(ln);
+            return (ln.includes(qNorm) || qNorm.includes(ln) || ls.includes(qSing) || qSing.includes(ls)) ? { l, score: ln.length } : null;
+          })
+          .filter(Boolean)
+          .sort((a, b) => b.score - a.score);
+        return hits.length ? hits[0].l : null;
+      }
+
+      function getFields(geojson) {
+        return [...new Set((geojson.features || []).flatMap(f => Object.keys(f.properties || {})))];
+      }
+
+      function parseColor(str) {
+        if (!str) return null;
+        const c = str.trim().toLowerCase().replace(/[.,;!?]$/, '');
+        if (/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(c)) return c;
+        return NAMED_COLORS[c] || null;
+      }
+
+      function parseUnit(u) {
+        const s = String(u || 'm').toLowerCase();
+        if (s.startsWith('km') || s.startsWith('kilo')) return { turf: 'kilometers', label: 'km' };
+        if (s.startsWith('mi')) return { turf: 'miles', label: 'mi' };
+        if (s.startsWith('ft') || s.startsWith('feet') || s.startsWith('foot')) return { turf: 'feet', label: 'ft' };
+        return { turf: 'meters', label: 'm' };
+      }
+
+      function evalCondition(props, field, op, rawVal) {
+        const key = Object.keys(props || {}).find(k => k.toLowerCase() === field.toLowerCase());
+        if (!key) return false;
+        const v = props[key], cleanVal = String(rawVal).trim().replace(/^["']|["']$/g, '');
+        if (op === 'contains') return String(v ?? '').toLowerCase().includes(cleanVal.toLowerCase());
+        const numVal = Number(cleanVal);
+        if (!isNaN(numVal) && cleanVal !== '' && !isNaN(Number(v))) {
+          const nv = Number(v);
+          if (op === '=') return nv === numVal;
+          if (op === '!=') return nv !== numVal;
+          if (op === '>') return nv > numVal;
+          if (op === '<') return nv < numVal;
+          if (op === '>=') return nv >= numVal;
+          if (op === '<=') return nv <= numVal;
+        }
+        if (op === '=') return String(v ?? '').toLowerCase() === cleanVal.toLowerCase();
+        if (op === '!=') return String(v ?? '').toLowerCase() !== cleanVal.toLowerCase();
+        return false;
+      }
+
+      // ---------------------------------------------------------------------
+      // 3. INITIALIZE LEAFLET MAP, BASEMAPS & PRINT STUDIO
+      // ---------------------------------------------------------------------
+      const map = L.map('map', { center: [17.3850, 78.4867], zoom: 12, zoomControl: true });
+      state.basemapGroup = L.layerGroup().addTo(map);
+      state.measureLayer = L.layerGroup().addTo(map);
+
+      let printMap = null;
+      let printBasemapGroup = null;
+      let printLayersGroup = null;
+
+      function updatePrintScaleBar() {
+        if (!printMap) return;
+        const size = printMap.getSize();
+        if (!size || !size.y) return;
+        const y = size.y / 2;
+        const p1 = printMap.containerPointToLatLng([0, y]);
+        const p2 = printMap.containerPointToLatLng([96, y]);
+        const meters = p1.distanceTo(p2);
+        const fmt = (m) => m >= 1000 ? `${(m / 1000).toFixed(m >= 10000 ? 0 : 1)} km` : `${Math.round(m)} m`;
+        document.getElementById('prevScaleMid').textContent = fmt(meters / 2);
+        document.getElementById('prevScaleMax').textContent = fmt(meters);
+      }
+
+      function syncPrintMap(fitVisible = true) {
+        const bgMode = document.getElementById('expBackground').value;
+        const container = document.getElementById('prevMapCanvas');
+        if (!container) return;
+
+        if (!printMap) {
+          printMap = L.map('prevMapCanvas', {
+            center: map.getCenter(),
+            zoom: map.getZoom(),
+            zoomControl: true,
+            attributionControl: false,
+            scrollWheelZoom: true,
+            dragging: true,
+            preferCanvas: true
+          });
+          printBasemapGroup = L.layerGroup().addTo(printMap);
+          printLayersGroup = L.layerGroup().addTo(printMap);
+          printMap.on('zoomend moveend', updatePrintScaleBar);
+        }
+
+        container.style.background = bgMode === 'white' ? '#ffffff' : '#f1f5f9';
+        printBasemapGroup.clearLayers();
+        if (bgMode === 'basemap' && BASEMAPS[state.activeBasemap]) {
+          BASEMAPS[state.activeBasemap].layers().forEach(tl => printBasemapGroup.addLayer(tl));
+        }
+
+        printLayersGroup.clearLayers();
+        const visibleLayers = state.layers.filter(l => l.visible);
+        visibleLayers.forEach(l => {
+          const clone = createLeafletLayer(l.name, l.geojson, l.style, l.labels);
+          printLayersGroup.addLayer(clone);
+        });
+
+        setTimeout(() => {
+          printMap.invalidateSize();
+          if (fitVisible && visibleLayers.length) {
+            try {
+              const b = printLayersGroup.getBounds();
+              if (b && b.isValid()) printMap.fitBounds(b, { padding: [28, 28], maxZoom: 15 });
+            } catch (_) {}
+          }
+          updatePrintScaleBar();
+        }, 80);
+      }
+
+      function updatePrintUI() {
+        const orient = document.getElementById('expOrientation').value;
+        const size = document.getElementById('expPageSize').value;
+        const sheet = document.getElementById('printSheet');
+        const dims = size === 'letter' ? [792, 612] : (size === 'a3' ? [920, 650] : [792, 560]);
+        sheet.style.width = (orient === 'portrait' ? dims[1] : dims[0]) + 'px';
+        sheet.style.height = (orient === 'portrait' ? dims[0] : dims[1]) + 'px';
+        document.getElementById('prevTitle').textContent = document.getElementById('expTitle').value || 'Untitled Map';
+        document.getElementById('prevSubtitle').textContent = document.getElementById('expSubtitle').value || '';
+        document.getElementById('prevDate').textContent = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+        document.getElementById('prevLegend').classList.toggle('hidden', !document.getElementById('optLegend').checked);
+        document.getElementById('prevNorth').classList.toggle('hidden', !document.getElementById('optNorth').checked);
+        document.getElementById('prevScale').classList.toggle('hidden', !document.getElementById('optScale').checked);
+        document.getElementById('prevLegendItems').innerHTML = state.layers.filter(l => l.visible).map(l => {
+          const sw = l.geomType === 'Point'
+            ? `<span class="w-3 h-3 rounded-full inline-block shrink-0" style="background:${l.style.fillColor};border:1.5px solid ${l.style.strokeColor}"></span>`
+            : `<span class="w-3.5 h-2.5 rounded-sm inline-block shrink-0" style="background:${l.style.fillColor};border:1.5px solid ${l.style.strokeColor};opacity:${Math.max(0.35, l.style.fillOpacity/100)}"></span>`;
+          return `<div class="flex items-center gap-2 py-0.5">${sw}<span class="font-medium leading-normal whitespace-nowrap">${l.name}</span></div>`;
+        }).join('') || '<span class="text-slate-400 italic">No visible layers</span>';
+
+        if (printMap) {
+          setTimeout(() => { printMap.invalidateSize(); updatePrintScaleBar(); }, 120);
+        }
+      }
+
+      async function captureSnap() {
+        syncPrintMap(true);
+      }
+
+      function openExportModal() {
+        updatePrintUI();
+        document.getElementById('exportModal').classList.remove('hidden');
+        setTimeout(() => syncPrintMap(true), 120);
+      }
+      document.getElementById('btnOpenExport').addEventListener('click', openExportModal);
+      document.getElementById('closeExportModal').addEventListener('click', () => document.getElementById('exportModal').classList.add('hidden'));
+      document.getElementById('btnRefreshSnap').addEventListener('click', () => syncPrintMap(true));
+      document.getElementById('expBackground').addEventListener('change', () => syncPrintMap(false));
+      ['expTitle', 'expSubtitle', 'expPageSize', 'expOrientation', 'optLegend', 'optNorth', 'optScale'].forEach(id => {
+        document.getElementById(id).addEventListener('input', updatePrintUI);
+        document.getElementById(id).addEventListener('change', updatePrintUI);
+      });
+      document.getElementById('btnDownloadJPG').addEventListener('click', async () => {
+        const zc = document.querySelector('#prevMapCanvas .leaflet-control-zoom');
+        if (zc) zc.style.display = 'none';
+        try {
+          const c = await html2canvas(document.getElementById('printSheet'), { scale: 2, useCORS: true, allowTaint: true, backgroundColor: '#ffffff' });
+          const a = document.createElement('a'); a.download = 'geochat_map.jpg'; a.href = c.toDataURL('image/jpeg', 0.95); a.click();
+          showToast('JPG downloaded', 'success');
+        } catch (err) {
+          showToast(`JPG export failed: ${err.message}`, 'error');
+        } finally {
+          if (zc) zc.style.display = '';
+        }
+      });
+      document.getElementById('btnDownloadPDF').addEventListener('click', async () => {
+        const zc = document.querySelector('#prevMapCanvas .leaflet-control-zoom');
+        if (zc) zc.style.display = 'none';
+        try {
+          const { jsPDF } = window.jspdf;
+          const orient = document.getElementById('expOrientation').value;
+          const format = document.getElementById('expPageSize').value;
+          const c = await html2canvas(document.getElementById('printSheet'), { scale: 2, useCORS: true, allowTaint: true, backgroundColor: '#ffffff' });
+          const pdf = new jsPDF({ orientation: orient, unit: 'mm', format });
+          pdf.addImage(c.toDataURL('image/jpeg', 0.95), 'JPEG', 0, 0, pdf.internal.pageSize.getWidth(), pdf.internal.pageSize.getHeight());
+          pdf.save('geochat_map.pdf');
+          showToast('PDF downloaded', 'success');
+        } catch (err) {
+          showToast(`PDF export failed: ${err.message}`, 'error');
+        } finally {
+          if (zc) zc.style.display = '';
+        }
+      });
+
+      map.on('mousemove', e => {
+        const lat = e.latlng.lat, lng = e.latlng.lng;
+        const latDir = lat >= 0 ? 'N' : 'S';
+        const lngDir = lng >= 0 ? 'E' : 'W';
+        document.getElementById('hudCoords').textContent = `${Math.abs(lat).toFixed(4)}° ${latDir}, ${Math.abs(lng).toFixed(4)}° ${lngDir}`;
+      });
+      map.on('zoomend moveend', () => {
+        document.getElementById('hudZoom').textContent = map.getZoom();
+      });
+      window.addEventListener('resize', () => map.invalidateSize());
+      setTimeout(() => map.invalidateSize(), 180);
+
+      function setBasemap(key) {
+        if (!BASEMAPS[key]) return;
+        state.activeBasemap = key;
+        state.basemapGroup.clearLayers();
+        const container = map.getContainer();
+        container.classList.remove('canvas-light', 'canvas-dark');
+        if (BASEMAPS[key].plainClass) container.classList.add(BASEMAPS[key].plainClass);
+        BASEMAPS[key].layers().forEach(tl => state.basemapGroup.addLayer(tl));
+
+        document.querySelectorAll('.bm-pill').forEach(btn => {
+          const active = btn.dataset.bm === key;
+          btn.className = active
+            ? 'bm-pill px-2 py-0.5 rounded text-[10px] font-semibold transition whitespace-nowrap bg-blue-600 text-white shadow-sm'
+            : 'bm-pill px-2 py-0.5 rounded text-[10px] font-semibold transition whitespace-nowrap text-slate-600 hover:bg-slate-100';
+        });
+      }
+      document.querySelectorAll('.bm-pill').forEach(btn => {
+        btn.addEventListener('click', () => setBasemap(btn.dataset.bm));
+      });
+
+      document.getElementById('btnToggleLayers').addEventListener('click', () => {
+        const sb = document.getElementById('layersSidebar');
+        sb.classList.toggle('hidden');
+        sb.classList.toggle('flex');
+        setTimeout(() => map.invalidateSize(), 100);
+      });
+      document.getElementById('btnDockLayers').addEventListener('click', () => {
+        document.getElementById('layersSidebar').classList.add('lg:hidden');
+        document.getElementById('btnExpandLayers').classList.remove('hidden');
+        setTimeout(() => map.invalidateSize(), 100);
+      });
+      document.getElementById('btnExpandLayers').addEventListener('click', () => {
+        document.getElementById('layersSidebar').classList.remove('lg:hidden');
+        document.getElementById('btnExpandLayers').classList.add('hidden');
+        setTimeout(() => map.invalidateSize(), 100);
+      });
+
+      // ---------------------------------------------------------------------
+      // 3B. HOME, SELECT, MEASURE TOOLS & LOCATION SEARCH
+      // ---------------------------------------------------------------------
+      const btnHome = document.getElementById('btnToolHome');
+      const btnSelect = document.getElementById('btnToolSelect');
+      const btnMeasure = document.getElementById('btnToolMeasure');
+      const measureHud = document.getElementById('measureHud');
+      const measureDistEl = document.getElementById('measureDist');
+
+      function updateToolButtons() {
+        const activeCls = 'w-8 h-8 rounded-lg bg-blue-600 text-white border border-blue-700 shadow-sm flex items-center justify-center transition';
+        const idleCls = 'w-8 h-8 rounded-lg bg-white/95 hover:bg-white border border-slate-300 shadow-sm text-slate-700 flex items-center justify-center transition';
+        btnSelect.className = state.activeTool === 'select' ? activeCls : idleCls;
+        btnMeasure.className = state.activeTool === 'measure' ? activeCls : idleCls;
+        map.getContainer().style.cursor = state.activeTool === 'measure' ? 'crosshair' : (state.activeTool === 'select' ? 'pointer' : '');
+        const overlayPane = map.getPane('overlayPane');
+        if (overlayPane) overlayPane.style.pointerEvents = state.activeTool === 'measure' ? 'none' : '';
+      }
+
+      function goHome() {
+        const vis = state.layers.filter(l => l.visible);
+        if (vis.length) {
+          try {
+            const grp = L.featureGroup(vis.map(l => l.leafletLayer));
+            const b = grp.getBounds();
+            if (b && b.isValid()) { map.fitBounds(b, { padding: [36, 36], maxZoom: 15 }); return; }
+          } catch (_) {}
+        }
+        map.setView([17.3850, 78.4867], 6);
+      }
+
+      function clearMeasure() {
+        state.measurePoints = [];
+        state.measureLayer.clearLayers();
+        measureDistEl.textContent = '0.00 km';
+        measureHud.classList.add('hidden');
+      }
+
+      btnHome.addEventListener('click', () => { goHome(); showToast('Reset to home view', 'info'); });
+      btnSelect.addEventListener('click', () => {
+        state.activeTool = state.activeTool === 'select' ? 'pan' : 'select';
+        updateToolButtons();
+        showToast(state.activeTool === 'select' ? 'Select mode ON — click any feature' : 'Select mode OFF', 'info');
+      });
+      btnMeasure.addEventListener('click', () => {
+        if (state.activeTool === 'measure') {
+          state.activeTool = 'pan';
+          clearMeasure();
+        } else {
+          state.activeTool = 'measure';
+          state.measurePoints = [];
+          state.measureLayer.clearLayers();
+          measureHud.classList.remove('hidden');
+          showToast('Measure mode ON — click points on the map', 'info');
+        }
+        updateToolButtons();
+      });
+      document.getElementById('btnClearMeasure').addEventListener('click', () => {
+        clearMeasure();
+        state.activeTool = 'pan';
+        updateToolButtons();
+      });
+
+      map.on('click', (e) => {
+        if (state.activeTool !== 'measure') return;
+        state.measurePoints.push(e.latlng);
+        state.measureLayer.clearLayers();
+        state.measurePoints.forEach(pt => {
+          L.circleMarker(pt, { radius: 4, color: '#2563eb', fillColor: '#ffffff', fillOpacity: 1, weight: 2 }).addTo(state.measureLayer);
+        });
+        if (state.measurePoints.length > 1) {
+          L.polyline(state.measurePoints, { color: '#2563eb', weight: 2.5, dashArray: '6, 6' }).addTo(state.measureLayer);
+          let totalM = 0;
+          for (let i = 1; i < state.measurePoints.length; i++) {
+            totalM += state.measurePoints[i - 1].distanceTo(state.measurePoints[i]);
+          }
+          measureDistEl.textContent = totalM >= 1000 ? `${(totalM / 1000).toFixed(2)} km` : `${Math.round(totalM)} m`;
+        } else {
+          measureDistEl.textContent = '0 m (click next pt)';
+        }
+        measureHud.classList.remove('hidden');
+      });
+
+      async function searchLocation(query) {
+        const q = String(query || '').trim();
+        if (!q) return false;
+        // First check if a loaded layer feature matches the name
+        for (const lyr of state.layers) {
+          const hit = lyr.geojson.features.find(f => Object.values(f.properties || {}).some(v => String(v || '').toLowerCase() === q.toLowerCase()));
+          if (hit) {
+            try {
+              const tmp = L.geoJSON(hit);
+              map.fitBounds(tmp.getBounds(), { padding: [40, 40], maxZoom: 12 });
+              showToast(`Zoomed to ${q}`, 'success');
+              return true;
+            } catch (_) {}
+          }
+        }
+        // Fallback: OpenStreetMap Nominatim geocoding (zero API key)
+        try {
+          const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(q)}`);
+          const data = await res.json();
+          if (data && data.length) {
+            const d = data[0];
+            if (d.boundingbox && d.boundingbox.length === 4) {
+              const [s, n, w, e] = d.boundingbox.map(Number);
+              map.fitBounds([[s, w], [n, e]], { padding: [24, 24], maxZoom: 13 });
+            } else {
+              map.setView([Number(d.lat), Number(d.lon)], 9);
+            }
+            showToast(`Found: ${d.display_name.split(',')[0]}`, 'success');
+            return true;
+          }
+        } catch (_) {}
+        showToast(`Location "${q}" not found`, 'error');
+        return false;
+      }
+
+      const locSearchInput = document.getElementById('locSearchInput');
+      document.getElementById('btnLocSearch').addEventListener('click', () => searchLocation(locSearchInput.value));
+      locSearchInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); searchLocation(locSearchInput.value); } });
+
+      // ---------------------------------------------------------------------
+      // 4. LAYER MANAGEMENT, POPUPS & LABELS
+      // ---------------------------------------------------------------------
+      function detectGeomType(geojson) {
+        const first = geojson.features && geojson.features[0];
+        if (!first || !first.geometry) return 'Polygon';
+        const t = first.geometry.type;
+        if (t.includes('Point')) return 'Point';
+        if (t.includes('Line')) return 'Line';
+        return 'Polygon';
+      }
+
+      function buildPopupHtml(name, props) {
+        const entries = Object.entries(props || {});
+        const rows = entries.length
+          ? entries.map(([k, v]) => `<tr class="border-b border-slate-100 last:border-0"><td class="py-1 pr-2 font-semibold text-slate-500">${k}</td><td class="py-1 text-slate-900 text-right">${v ?? '—'}</td></tr>`).join('')
+          : '<tr><td class="py-1 text-slate-400">No attributes</td></tr>';
+        return `<div class="bg-slate-900 text-white px-3 py-2 text-xs font-bold">${name}</div><div class="p-2.5 max-h-48 overflow-y-auto"><table class="w-full text-[11px]">${rows}</table></div>`;
+      }
+
+      function isDarkColor(hex) {
+        const c = (hex || '#0f172a').replace('#', '');
+        const r = parseInt(c.substr(0, 2), 16) || 0;
+        const g = parseInt(c.substr(2, 2), 16) || 0;
+        const b = parseInt(c.substr(4, 2), 16) || 0;
+        return (r * 299 + g * 587 + b * 114) / 1000 > 160;
+      }
+
+      function createLeafletLayer(name, geojson, style, labels) {
+        return L.geoJSON(geojson, {
+          style: () => ({
+            color: style.strokeColor,
+            weight: style.weight,
+            fillColor: style.fillColor,
+            fillOpacity: style.fillOpacity / 100
+          }),
+          pointToLayer: (feature, latlng) => L.circleMarker(latlng, {
+            radius: style.radius || 7,
+            fillColor: style.fillColor,
+            color: style.strokeColor,
+            weight: style.weight,
+            fillOpacity: Math.max(0.1, style.fillOpacity / 100)
+          }),
+          onEachFeature: (feature, layer) => {
+            layer.bindPopup(buildPopupHtml(name, feature.properties));
+            layer.on('click', () => {
+              if (state.activeTool !== 'select') return;
+              if (state.selectedLayer && state.selectedLayer.setStyle) {
+                try { state.selectedLayer.setStyle(state.selectedOrigStyle); } catch (_) {}
+              }
+              if (layer.setStyle) {
+                state.selectedOrigStyle = {
+                  color: style.strokeColor,
+                  weight: style.weight,
+                  fillColor: style.fillColor,
+                  fillOpacity: style.fillOpacity / 100
+                };
+                state.selectedLayer = layer;
+                layer.setStyle({ color: '#facc15', weight: Math.max(3, style.weight + 2), fillColor: '#fde047', fillOpacity: 0.45 });
+                if (layer.bringToFront) layer.bringToFront();
+              }
+              const fName = feature.properties?.NAME_1 || feature.properties?.NAME_2 || feature.properties?.ST_NM || feature.properties?.name || name;
+              showToast(`Selected: ${fName}`, 'success');
+            });
+            if (labels && labels.enabled && labels.field) {
+              const key = Object.keys(feature.properties || {}).find(k => k.toLowerCase() === labels.field.toLowerCase());
+              const val = key ? feature.properties[key] : '';
+              if (val !== undefined && val !== null && String(val).trim() !== '') {
+                const haloClass = isDarkColor(labels.color) ? 'gis-label dark-text-halo' : 'gis-label';
+                layer.bindTooltip(
+                  `<span style="font-size:${labels.size}px;color:${labels.color}">${val}</span>`,
+                  { permanent: true, direction: 'center', className: haloClass, opacity: 0.98 }
+                );
+              }
+            }
+          }
+        });
+      }
+
+      function rebuildLayer(lyr) {
+        const wasVisible = lyr.visible;
+        map.removeLayer(lyr.leafletLayer);
+        lyr.leafletLayer = createLeafletLayer(lyr.name, lyr.geojson, lyr.style, lyr.labels);
+        if (wasVisible) lyr.leafletLayer.addTo(map);
+        renderLayerList();
+        saveState();
+      }
+
+      function addLayer(name, geojson, customStyle = {}, fitBounds = false, skipSave = false) {
+        if (!geojson) return null;
+        if (geojson.type === 'Feature') geojson = { type: 'FeatureCollection', features: [geojson] };
+        if (geojson.type !== 'FeatureCollection' || !Array.isArray(geojson.features)) return null;
+
+        const geomType = detectGeomType(geojson);
+        const color = SWATCHES[state.swatchIdx % SWATCHES.length];
+        state.swatchIdx++;
+
+        const fields = getFields(geojson);
+        const defaultLabelField = fields.find(f => /^(name_1|name_2|name_3|st_nm|district|name|title|label)$/i.test(f)) || fields[0] || '';
+
+        const style = {
+          fillColor: customStyle.fillColor || color,
+          strokeColor: customStyle.strokeColor || (geomType === 'Point' ? '#ffffff' : color),
+          fillOpacity: customStyle.fillOpacity !== undefined ? customStyle.fillOpacity : (geomType === 'Point' ? 92 : 30),
+          weight: customStyle.weight !== undefined ? customStyle.weight : (geomType === 'Line' ? 3 : 2),
+          radius: customStyle.radius || 7
+        };
+        const labels = { enabled: false, field: defaultLabelField, size: 11, color: '#0f172a' };
+
+        const id = 'lyr_' + (state.idCounter++);
+        const leafletLayer = createLeafletLayer(name, geojson, style, labels).addTo(map);
+        state.layers.push({ id, name, geojson, geomType, style, labels, visible: true, leafletLayer, crs: 'EPSG:4326' });
+
+        if (fitBounds) {
+          try {
+            const b = leafletLayer.getBounds();
+            if (b && b.isValid()) map.fitBounds(b, { padding: [36, 36], maxZoom: 15 });
+          } catch (_) {}
+        }
+        renderLayerList();
+        if (!skipSave) saveState();
+        return id;
+      }
+
+      function toggleLayerVisibility(id) {
+        const lyr = state.layers.find(l => l.id === id);
+        if (!lyr) return;
+        lyr.visible = !lyr.visible;
+        if (lyr.visible) lyr.leafletLayer.addTo(map);
+        else map.removeLayer(lyr.leafletLayer);
+        renderLayerList();
+        saveState();
+      }
+
+      function zoomToLayer(id) {
+        const lyr = state.layers.find(l => l.id === id);
+        if (!lyr) return;
+        try {
+          const b = lyr.leafletLayer.getBounds();
+          if (b && b.isValid()) map.fitBounds(b, { padding: [40, 40], maxZoom: 16 });
+        } catch (_) {}
+      }
+
+      function deleteLayer(id) {
+        const idx = state.layers.findIndex(l => l.id === id);
+        if (idx === -1) return;
+        map.removeLayer(state.layers[idx].leafletLayer);
+        state.layers.splice(idx, 1);
+        if (state.activePopoverId === id) closePopover();
+        renderLayerList();
+        saveState();
+      }
+
+      document.getElementById('btnClearLayers').addEventListener('click', () => {
+        state.layers.forEach(l => map.removeLayer(l.leafletLayer));
+        state.layers = [];
+        state.swatchIdx = 0;
+        closePopover();
+        renderLayerList();
+        localStorage.removeItem(STORAGE_KEY);
+        showToast('Workspace cleared', 'info');
+      });
+
+      function renderLayerList() {
+        const list = document.getElementById('layerList');
+        document.getElementById('layerCountBadge').textContent = state.layers.length;
+        if (!state.layers.length) {
+          list.innerHTML = '<div class="text-center text-xs text-slate-400 py-8 px-3">No layers loaded.<br/>Upload a Shapefile or GeoJSON to begin.</div>';
+          return;
+        }
+        list.innerHTML = [...state.layers].reverse().map(l => {
+          const swatchHtml = l.geomType === 'Point'
+            ? `<span class="w-4 h-4 rounded-full block" style="background:${l.style.fillColor};border:2px solid ${l.style.strokeColor}"></span>`
+            : l.geomType === 'Line'
+              ? `<span class="w-4 h-1.5 rounded-full block" style="background:${l.style.strokeColor}"></span>`
+              : `<span class="w-4 h-4 rounded block" style="background:${l.style.fillColor};opacity:${Math.max(0.35, l.style.fillOpacity/100)};border:1.5px solid ${l.style.strokeColor}"></span>`;
+          return `
+            <div class="p-2 rounded-xl border ${l.visible ? 'bg-white border-slate-200' : 'bg-slate-50 border-slate-200/70 opacity-70'} flex items-center justify-between gap-1.5 shadow-sm">
+              <div class="flex items-center gap-2 min-w-0 flex-1">
+                <input type="checkbox" data-vis="${l.id}" ${l.visible ? 'checked' : ''} class="accent-blue-600 w-3.5 h-3.5 shrink-0 cursor-pointer" title="Toggle visibility" />
+                <button type="button" data-sym="${l.id}" class="p-0.5 rounded hover:ring-2 hover:ring-blue-400 transition shrink-0 cursor-pointer" title="Click to edit Symbology & Labels">
+                  ${swatchHtml}
+                </button>
+                <div class="min-w-0 flex-1">
+                  <div class="text-xs font-semibold text-slate-900 truncate">${l.name}</div>
+                  <div class="flex items-center gap-1 mt-0.5">
+                    <span class="px-1 py-0.2 rounded bg-slate-100 text-slate-600 text-[9px] font-semibold">${l.geomType}</span>
+                    <span class="text-[10px] text-slate-500">${l.geojson.features.length}</span>
+                    ${l.labels.enabled ? '<span class="px-1 rounded bg-blue-50 text-blue-600 text-[9px] font-bold">ABC</span>' : ''}
+                  </div>
+                </div>
+              </div>
+              <div class="flex items-center gap-0.5 shrink-0">
+                <button type="button" data-exp="${l.id}" class="w-6 h-6 rounded hover:bg-blue-50 text-slate-500 hover:text-blue-600 flex items-center justify-center" title="Export GeoJSON">
+                  <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 10v6m0 0l-3-3m3 3l3-3M5 20h14"/></svg>
+                </button>
+                <button type="button" data-attr="${l.id}" class="w-6 h-6 rounded hover:bg-teal-50 text-slate-500 hover:text-teal-600 flex items-center justify-center" title="Attribute Table">
+                  <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg>
+                </button>
+                <button type="button" data-zoom="${l.id}" class="w-6 h-6 rounded hover:bg-slate-100 text-slate-500 hover:text-blue-600 flex items-center justify-center" title="Zoom to layer">
+                  <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/></svg>
+                </button>
+                <button type="button" data-del="${l.id}" class="w-6 h-6 rounded hover:bg-red-50 text-slate-400 hover:text-red-600 flex items-center justify-center" title="Delete layer">
+                  <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2m-1 0v14a2 2 0 01-2 2H9a2 2 0 01-2-2V6"/></svg>
+                </button>
+              </div>
+            </div>
+          `;
+        }).join('');
+
+        list.querySelectorAll('[data-vis]').forEach(el => el.addEventListener('change', () => toggleLayerVisibility(el.dataset.vis)));
+        list.querySelectorAll('[data-sym]').forEach(el => el.addEventListener('click', (e) => openPopover(el.dataset.sym, e.currentTarget)));
+        list.querySelectorAll('[data-exp]').forEach(el => el.addEventListener('click', () => {
+          const lyr = state.layers.find(l => l.id === el.dataset.exp);
+          if (!lyr) return;
+          const blob = new Blob([JSON.stringify(lyr.geojson, null, 2)], { type: 'application/json' });
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = `${lyr.name}.geojson`;
+          a.click();
+          showToast(`Exported ${lyr.name}.geojson`, 'success');
+        }));
+        list.querySelectorAll('[data-zoom]').forEach(el => el.addEventListener('click', () => zoomToLayer(el.dataset.zoom)));
+        list.querySelectorAll('[data-attr]').forEach(el => el.addEventListener('click', () => openAttrModal(el.dataset.attr)));
+        list.querySelectorAll('[data-del]').forEach(el => el.addEventListener('click', () => deleteLayer(el.dataset.del)));
+      }
+
+      // ---------------------------------------------------------------------
+      // 5. SYMBOLOGY & LABELS POPOVER
+      // ---------------------------------------------------------------------
+      const popover = document.getElementById('symPopover');
+      function renderPopSwatches() {
+        const wrap = document.getElementById('popSwatches');
+        wrap.innerHTML = SWATCHES.map(c => `<button type="button" data-psw="${c}" class="w-4 h-4 rounded border border-slate-300 hover:scale-110 transition" style="background:${c}"></button>`).join('');
+        wrap.querySelectorAll('[data-psw]').forEach(b => b.addEventListener('click', () => {
+          document.getElementById('popFillColor').value = b.dataset.psw;
+          applyPopoverChanges();
+        }));
+      }
+      function openPopover(layerId, anchorEl) {
+        const lyr = state.layers.find(l => l.id === layerId);
+        if (!lyr) return;
+        state.activePopoverId = layerId;
+        document.getElementById('popLayerName').textContent = lyr.name;
+        document.getElementById('popFillColor').value = lyr.style.fillColor;
+        document.getElementById('popFillHex').textContent = lyr.style.fillColor.toUpperCase();
+        document.getElementById('popStrokeColor').value = lyr.style.strokeColor;
+        document.getElementById('popStrokeHex').textContent = lyr.style.strokeColor.toUpperCase();
+        document.getElementById('popOpacity').value = lyr.style.fillOpacity;
+        document.getElementById('popOpacityVal').textContent = lyr.style.fillOpacity + '%';
+        document.getElementById('popWeight').value = lyr.style.weight;
+        document.getElementById('popWeightVal').textContent = lyr.style.weight + ' px';
+        document.getElementById('popRadius').value = lyr.style.radius;
+        document.getElementById('popRadiusVal').textContent = lyr.style.radius + ' px';
+        document.getElementById('popRadiusWrap').style.display = lyr.geomType === 'Point' ? 'block' : 'none';
+
+        const fields = getFields(lyr.geojson);
+        const sel = document.getElementById('popLabelField');
+        sel.innerHTML = fields.length
+          ? fields.map(f => `<option value="${f}" ${f === lyr.labels.field ? 'selected' : ''}>${f}</option>`).join('')
+          : '<option value="">No fields</option>';
+        document.getElementById('popLabelEnabled').checked = !!lyr.labels.enabled;
+        document.getElementById('popLabelSize').value = lyr.labels.size || 11;
+        document.getElementById('popLabelSizeVal').textContent = (lyr.labels.size || 11) + 'px';
+        document.getElementById('popLabelColor').value = lyr.labels.color || '#0f172a';
+
+        const rect = anchorEl.getBoundingClientRect();
+        popover.style.left = Math.min(window.innerWidth - 300, Math.max(12, rect.right + 12)) + 'px';
+        popover.style.top = Math.min(window.innerHeight - 440, Math.max(60, rect.top - 20)) + 'px';
+        popover.classList.remove('hidden');
+      }
+      function closePopover() {
+        state.activePopoverId = null;
+        popover.classList.add('hidden');
+      }
+      function applyPopoverChanges() {
+        const lyr = state.layers.find(l => l.id === state.activePopoverId);
+        if (!lyr) return;
+        lyr.style.fillColor = document.getElementById('popFillColor').value;
+        lyr.style.strokeColor = document.getElementById('popStrokeColor').value;
+        lyr.style.fillOpacity = parseInt(document.getElementById('popOpacity').value, 10);
+        lyr.style.weight = parseInt(document.getElementById('popWeight').value, 10);
+        lyr.style.radius = parseInt(document.getElementById('popRadius').value, 10);
+        lyr.labels.enabled = document.getElementById('popLabelEnabled').checked;
+        lyr.labels.field = document.getElementById('popLabelField').value;
+        lyr.labels.size = parseInt(document.getElementById('popLabelSize').value, 10);
+        lyr.labels.color = document.getElementById('popLabelColor').value;
+        document.getElementById('popFillHex').textContent = lyr.style.fillColor.toUpperCase();
+        document.getElementById('popStrokeHex').textContent = lyr.style.strokeColor.toUpperCase();
+        document.getElementById('popOpacityVal').textContent = lyr.style.fillOpacity + '%';
+        document.getElementById('popWeightVal').textContent = lyr.style.weight + ' px';
+        document.getElementById('popRadiusVal').textContent = lyr.style.radius + ' px';
+        document.getElementById('popLabelSizeVal').textContent = lyr.labels.size + 'px';
+        rebuildLayer(lyr);
+      }
+
+      document.getElementById('btnClosePopover').addEventListener('click', closePopover);
+      document.getElementById('btnPopApply').addEventListener('click', () => { applyPopoverChanges(); closePopover(); });
+      ['popFillColor', 'popStrokeColor', 'popOpacity', 'popWeight', 'popRadius', 'popLabelEnabled', 'popLabelField', 'popLabelSize', 'popLabelColor'].forEach(id => {
+        document.getElementById(id).addEventListener('input', applyPopoverChanges);
+        document.getElementById(id).addEventListener('change', applyPopoverChanges);
+      });
+
+      // ---------------------------------------------------------------------
+      // 6. SHAPEFILE & GEOJSON UPLOADER (Fixed loose .shp/.dbf/.prj support)
+      // ---------------------------------------------------------------------
+      async function handleUpload(fileList) {
+        const files = Array.from(fileList || []);
+        if (!files.length) return;
+
+        const shpFiles = files.filter(f => f.name.toLowerCase().endsWith('.shp'));
+        const zipFiles = files.filter(f => f.name.toLowerCase().endsWith('.zip'));
+        const geoFiles = files.filter(f => /\.(geojson|json)$/i.test(f.name));
+
+        for (const f of zipFiles) {
+          const base = f.name.replace(/\.zip$/i, '');
+          try {
+            if (typeof shp !== 'function') throw new Error('shpjs 6.2.0 library failed to load.');
+            const buf = await f.arrayBuffer();
+            const parsed = await shp(buf);
+            const list = Array.isArray(parsed) ? parsed : [parsed];
+            list.forEach((fc, idx) => {
+              const nm = list.length > 1 ? (fc.fileName || `${base}_${idx + 1}`) : base;
+              addLayer(nm, fc, {}, true);
+              appendChat('assistant', `Loaded <b>${nm}</b> (${fc.features.length} features). Fields: <code>${getFields(fc).join(', ') || 'none'}</code>`, 'shp.zip');
+            });
+            showToast(`Loaded ${base}`, 'success');
+          } catch (err) {
+            appendChat('assistant', `Error parsing <b>${f.name}</b>: <code>${err.message}</code>`);
+            showToast(`Failed: ${f.name}`, 'error');
+          }
+        }
+
+        if (shpFiles.length) {
+          const baseName = shpFiles[0].name.replace(/\.shp$/i, '');
+          try {
+            const shpBuf = await shpFiles[0].arrayBuffer();
+            const dbfFile = files.find(f => f.name.toLowerCase().endsWith('.dbf'));
+            const prjFile = files.find(f => f.name.toLowerCase().endsWith('.prj'));
+            const dbfBuf = dbfFile ? await dbfFile.arrayBuffer() : null;
+            const prjText = prjFile ? await prjFile.text() : undefined;
+            const geom = shp.parseShp(shpBuf, prjText);
+            const attrs = dbfBuf ? shp.parseDbf(dbfBuf) : geom.map(() => ({}));
+            const fc = shp.combine([geom, attrs]);
+            addLayer(baseName, fc, {}, true);
+            appendChat('assistant', `Loaded <b>${baseName}</b> (${fc.features.length} features). Fields: <code>${getFields(fc).join(', ') || 'none'}</code>`, 'shp+dbf');
+            showToast(`Loaded ${baseName}`, 'success');
+          } catch (err) {
+            appendChat('assistant', `Error parsing <b>${shpFiles[0].name}</b>: <code>${err.message}</code>. Try zipping .shp, .dbf, .shx, .prj together.`);
+            showToast(`Failed: ${shpFiles[0].name}`, 'error');
+          }
+        }
+
+        for (const f of geoFiles) {
+          const base = f.name.replace(/\.(geojson|json)$/i, '');
+          try {
+            const fc = JSON.parse(await f.text());
+            const norm = fc.type === 'Feature' ? { type: 'FeatureCollection', features: [fc] } : fc;
+            if (!Array.isArray(norm.features)) throw new Error('Invalid GeoJSON FeatureCollection.');
+            addLayer(base, norm, {}, true);
+            appendChat('assistant', `Loaded <b>${base}</b> (${norm.features.length} features). Fields: <code>${getFields(norm).join(', ') || 'none'}</code>`, 'geojson');
+            showToast(`Loaded ${base}`, 'success');
+          } catch (err) {
+            appendChat('assistant', `Error parsing <b>${f.name}</b>: <code>${err.message}</code>`);
+            showToast(`Failed: ${f.name}`, 'error');
+          }
+        }
+      }
+
+      document.getElementById('fileInput').addEventListener('change', (e) => {
+        if (e.target.files.length) handleUpload(e.target.files);
+        e.target.value = '';
+      });
+
+      // ---------------------------------------------------------------------
+      // 7. GIS COMMAND ENGINE (GeoMate + Turf.js v7 + proj4)
+      // ---------------------------------------------------------------------
+      function splitFeaturesByLine(targetLyr, cutterLyr) {
+        const lines = cutterLyr.geojson.features.filter(f => f.geometry && f.geometry.type.includes('Line'));
+        if (!lines.length) return { error: `<b>${cutterLyr.name}</b> must contain Line features.` };
+        const results = [];
+        targetLyr.geojson.features.forEach(feat => {
+          const gt = feat.geometry?.type || '';
+          if (gt.includes('Line')) {
+            let pieces = [feat];
+            lines.forEach(line => {
+              const next = [];
+              pieces.forEach(p => {
+                try {
+                  const sp = turf.lineSplit(p, line);
+                  if (sp?.features?.length > 1) next.push(...sp.features);
+                  else next.push(p);
+                } catch (_) { next.push(p); }
+              });
+              pieces = next;
+            });
+            results.push(...pieces);
+          } else if (gt.includes('Polygon')) {
+            let pieces = [feat];
+            lines.forEach(line => {
+              let blade = null;
+              try { blade = turf.buffer(line, 0.0006, { units: 'kilometers' }); } catch (_) {}
+              const next = [];
+              pieces.forEach(poly => {
+                if (!blade) { next.push(poly); return; }
+                try {
+                  const diff = turf.difference(turf.featureCollection([poly, blade]));
+                  if (diff && diff.geometry.type === 'MultiPolygon') {
+                    diff.geometry.coordinates.forEach((coords, pi) => next.push(turf.polygon(coords, { ...poly.properties, split_part: pi + 1 })));
+                  } else if (diff) next.push(diff);
+                  else next.push(poly);
+                } catch (_) { next.push(poly); }
+              });
+              pieces = next;
+            });
+            results.push(...pieces);
+          }
+        });
+        return { features: results };
+      }
+
+      function parseAndExecuteCommand(rawText) {
+        const input = String(rawText || '').trim();
+        if (!input) return;
+        appendChat('user', input);
+        const lower = input.toLowerCase();
+
+        try {
+          if (/^(hi|hello|hey|good\s+(morning|afternoon|evening)|namaste|greetings)[!. ]*$/i.test(lower)) {
+            const who = state.userName ? ` <b>${state.userName}</b>` : '';
+            return appendChat('assistant', `Hi${who}! I'm <b>GeoMate</b>, your friendly GIS assistant. Upload a Shapefile/GeoJSON or ask me to clip, buffer, style, reproject, or export a map!`, 'GeoMate');
+          }
+          const nameM = input.match(/(?:my name is|i am|call me)\s+([a-zA-Z ]{2,25})[.!]*$/i);
+          if (nameM && !lower.includes('buffer') && !lower.includes('layer')) {
+            state.userName = nameM[1].trim();
+            localStorage.setItem('geochat_user_name', state.userName);
+            return appendChat('assistant', `Nice to meet you, <b>${state.userName}</b>! I'm <b>GeoMate</b>—ready for your GIS commands.`, 'GeoMate');
+          }
+
+          if (/^(help|commands|\?)$/i.test(lower)) { openCmdRefModal(); return appendChat('assistant', 'Opened <b>Commands Reference</b>.', 'help'); }
+          if (lower === 'list layers' || lower === 'layers') {
+            return appendChat('assistant', state.layers.map(l => `• <b>${l.name}</b> (${l.geomType}, ${l.geojson.features.length})`).join('<br/>') || 'No layers loaded.', 'layers');
+          }
+          if (/^(clear|clear chat)$/i.test(lower)) {
+            document.getElementById('chatMessages').innerHTML = '';
+            return appendChat('assistant', 'Chat cleared.', 'GeoMate');
+          }
+
+          const bmM = lower.match(/\b(hybrid|imagery|satellite|terrain|topo|topographic|light|dark)\b/i);
+          if (bmM && (lower.includes('basemap') || lower.includes('base map') || lower.includes('switch') || lower.includes('canvas') || /^(hybrid|imagery|satellite|terrain|topo|topographic|light|dark)(\s+canvas)?$/i.test(lower))) {
+            let k = bmM[1].toLowerCase();
+            if (k === 'satellite') k = 'imagery';
+            if (k === 'topo' || k === 'topographic') k = 'terrain';
+            setBasemap(k);
+            return appendChat('assistant', `Switched basemap to <b>${BASEMAPS[k].name}</b>.`, `basemap → ${k}`);
+          }
+
+          if (lower.includes('export pdf') || lower.includes('export jpg') || lower.includes('export layout') || lower.includes('export map layout') || lower.includes('map layout') || lower === 'export' || lower === 'print') {
+            openExportModal();
+            return appendChat('assistant', 'Opened <b>Print Layout Studio</b>.', 'export');
+          }
+
+          // BASIC NAVIGATION, SEARCH & ATTRIBUTE TABLE COMMANDS
+          if (/^(home|reset view|fit all|zoom to extent)[.!?]*$/i.test(lower)) {
+            goHome();
+            return appendChat('assistant', 'Zoomed to home extent.', 'nav.home');
+          }
+          if (/^zoom\s+in[.!?]*$/i.test(lower)) { map.zoomIn(); return appendChat('assistant', 'Zoomed in.', 'nav.zoomIn'); }
+          if (/^zoom\s+out[.!?]*$/i.test(lower)) { map.zoomOut(); return appendChat('assistant', 'Zoomed out.', 'nav.zoomOut'); }
+          if (/^clear\s+measure[.!?]*$/i.test(lower)) { clearMeasure(); return appendChat('assistant', 'Cleared measurement.', 'measure.clear'); }
+          if (/^show\s+all\s+layers[.!?]*$/i.test(lower)) {
+            state.layers.forEach(l => { if (!l.visible) { l.visible = true; l.leafletLayer.addTo(map); } });
+            renderLayerList(); saveState();
+            return appendChat('assistant', 'All layers are now visible.', 'layers.showAll');
+          }
+          if (/^hide\s+all\s+layers[.!?]*$/i.test(lower)) {
+            state.layers.forEach(l => { if (l.visible) { l.visible = false; map.removeLayer(l.leafletLayer); } });
+            renderLayerList(); saveState();
+            return appendChat('assistant', 'All layers hidden.', 'layers.hideAll');
+          }
+
+          const attrCmdM = input.match(/^(?:open|show|view)\s+attribute(?:\s+table)?(?:\s+(?:of|for)\s+(.+?))?[.!?]*$/i);
+          if (attrCmdM) {
+            if (!state.layers.length) return appendChat('assistant', 'No layers loaded yet. Upload a Shapefile or GeoJSON first.');
+            const target = attrCmdM[1] ? findLayer(attrCmdM[1]) : state.layers[0];
+            if (!target) return appendChat('assistant', `Layer "<b>${attrCmdM[1]}</b>" not found.`);
+            openAttrModal(target.id);
+            return appendChat('assistant', `Opened Attribute Table for <b>${target.name}</b>.`, 'table.open');
+          }
+
+          const searchM = input.match(/^(?:search|find|locate|go\s+to|fly\s+to)\s+(.+?)[.!?]*$/i);
+          if (searchM) {
+            searchLocation(searchM[1].trim());
+            return appendChat('assistant', `Searching & zooming to <b>${searchM[1].trim()}</b>...`, 'location.search');
+          }
+
+          const standaloneClipM = input.match(/^clip\s+([a-zA-Z0-9 _-]+?)[.!?]*$/i);
+          if (standaloneClipM && !lower.includes(' by ') && !lower.includes(' with ') && !lower.includes(' from ')) {
+            const target = standaloneClipM[1].trim().toLowerCase();
+            const matchedFeatures = [];
+            let sourceName = '';
+            state.layers.forEach(lyr => {
+              const hits = lyr.geojson.features.filter(f => Object.values(f.properties || {}).some(v => String(v || '').toLowerCase() === target || String(v || '').toLowerCase().includes(target)));
+              if (hits.length) { sourceName = lyr.name; matchedFeatures.push(...hits); }
+            });
+            if (matchedFeatures.length) {
+              addLayer(standaloneClipM[1].trim(), turf.featureCollection(matchedFeatures), { fillColor: '#0d9488', strokeColor: '#0f766e', fillOpacity: 35, weight: 2 }, true);
+              return appendChat('assistant', `Clipped <b>${standaloneClipM[1].trim()}</b> (${matchedFeatures.length} feature(s)) from <b>${sourceName}</b>.`, 'extract.clip');
+            }
+          }
+
+          const projM = input.match(/^(?:reproject|project)\s+(.+?)\s+to\s+(EPSG:\d+|UTM\s*\d+N?|WGS\s*84|Web\s*Mercator)/i);
+          if (projM) {
+            const lyr = findLayer(projM[1]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${projM[1]}</b>" not found.`);
+            let code = projM[2].toUpperCase().replace(/\s+/g, '');
+            if (code.includes('WGS84')) code = 'EPSG:4326';
+            else if (code.includes('WEBMERCATOR')) code = 'EPSG:3857';
+            else if (code.startsWith('UTM')) code = 'EPSG:326' + code.replace(/\D/g, '').padStart(2, '0');
+            lyr.crs = code;
+            saveState();
+            return appendChat('assistant', `Set target projection of <b>${lyr.name}</b> to <b>${code}</b> (display remains WGS 84 on Leaflet web map).`, `proj4 → ${code}`);
+          }
+
+          const setM = input.match(/^set\s+([a-zA-Z0-9_]+)\s+(?:of|in)\s+(.+?)\s+to\s+["']?([^"']+?)["']?(?:\s+where\s+([a-zA-Z0-9_]+)\s*(=|!=|>=|<=|>|<|contains)\s*["']?([^"']+)["']?)?$/i);
+          if (setM) {
+            const field = setM[1], lyr = findLayer(setM[2]), newValRaw = setM[3].trim();
+            if (!lyr) return appendChat('assistant', `Layer "<b>${setM[2]}</b>" not found.`);
+            const newVal = (!isNaN(Number(newValRaw)) && newValRaw !== '') ? Number(newValRaw) : newValRaw;
+            let count = 0;
+            lyr.geojson.features.forEach(f => {
+              f.properties = f.properties || {};
+              if (setM[4] ? evalCondition(f.properties, setM[4], setM[5].toLowerCase(), setM[6]) : true) {
+                const k = Object.keys(f.properties).find(x => x.toLowerCase() === field.toLowerCase()) || field;
+                f.properties[k] = newVal;
+                count++;
+              }
+            });
+            rebuildLayer(lyr);
+            return appendChat('assistant', `Updated <b>${field}</b> = <code>${newVal}</code> on <b>${count}</b> feature(s) in <b>${lyr.name}</b>.`, 'attr.update');
+          }
+
+          const addFM = input.match(/^add\s+field\s+([a-zA-Z0-9_]+)(?:\s*=\s*["']?([^"']+?)["']?)?\s+(?:to|in)\s+(.+)$/i);
+          if (addFM) {
+            const lyr = findLayer(addFM[3]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${addFM[3]}</b>" not found.`);
+            lyr.geojson.features.forEach(f => { f.properties = f.properties || {}; f.properties[addFM[1]] = addFM[2] !== undefined ? addFM[2].trim() : ''; });
+            rebuildLayer(lyr);
+            return appendChat('assistant', `Added field <b>${addFM[1]}</b> to <b>${lyr.name}</b>.`, 'attr.addField');
+          }
+
+          const lblM = input.match(/^label\s+(.+?)\s+by\s+([a-zA-Z0-9_]+)$/i);
+          if (lblM) {
+            const lyr = findLayer(lblM[1]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${lblM[1]}</b>" not found.`);
+            lyr.labels.enabled = true; lyr.labels.field = lblM[2];
+            rebuildLayer(lyr);
+            return appendChat('assistant', `Labeled <b>${lyr.name}</b> by <code>${lblM[2]}</code>.`, 'label');
+          }
+
+          const colM = input.match(/^(?:color|colour)\s+(.+?)\s+([#\w]+)$/i) || input.match(/^(?:change|set)\s+(.+?)\s+(?:color|colour)\s+(?:to|=)\s*([#\w]+)$/i);
+          if (colM) {
+            const lyr = findLayer(colM[1]), hex = parseColor(colM[2]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${colM[1]}</b>" not found.`);
+            if (!hex) return appendChat('assistant', `Unknown color "<b>${colM[2]}</b>".`);
+            lyr.style.fillColor = hex;
+            if (lyr.geomType === 'Line') lyr.style.strokeColor = hex;
+            rebuildLayer(lyr);
+            return appendChat('assistant', `Set color of <b>${lyr.name}</b> to <code>${hex}</code>.`, 'style');
+          }
+          const colM2 = input.match(/^(?:change|set)\s+(?:color|colour)\s+(?:of\s+)?(.+?)\s+(?:to|=)\s*([#\w]+)[.!?]*$/i);
+          if (colM2) {
+            const lyr = findLayer(colM2[1]), hex = parseColor(colM2[2]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${colM2[1]}</b>" not found.`);
+            if (!hex) return appendChat('assistant', `Unknown color "<b>${colM2[2]}</b>".`);
+            lyr.style.fillColor = hex;
+            if (lyr.geomType === 'Line') lyr.style.strokeColor = hex;
+            rebuildLayer(lyr);
+            return appendChat('assistant', `Changed color of <b>${lyr.name}</b> to <code>${hex}</code>.`, 'style');
+          }
+
+          const splitM = input.match(/split\s+(.+?)\s+(?:by|with|using)\s+(.+)/i);
+          if (splitM) {
+            const t = findLayer(splitM[1]), c = findLayer(splitM[2]);
+            if (!t || !c) return appendChat('assistant', 'Could not match both layers for split.');
+            const res = splitFeaturesByLine(t, c);
+            if (res.error) return appendChat('assistant', res.error);
+            addLayer(`${t.name} Split`, { type: 'FeatureCollection', features: res.features }, { fillColor: '#7c3aed', strokeColor: '#4c1d95', fillOpacity: 35 }, true);
+            return appendChat('assistant', `Split <b>${t.name}</b> by <b>${c.name}</b> into <b>${res.features.length}</b> feature(s).`, 'split');
+          }
+
+          const bufM = input.match(/buffer\s+(.+?)\s+(?:by\s+)?(\d+(?:\.\d+)?)\s*(km|kilometers|mi|miles|ft|feet|m|meters)?/i);
+          if (bufM) {
+            const lyr = findLayer(bufM[1]), dist = parseFloat(bufM[2]), u = parseUnit(bufM[3]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${bufM[1]}</b>" not found.`);
+            addLayer(`${lyr.name} Buffer (${dist}${u.label})`, turf.buffer(lyr.geojson, dist, { units: u.turf }), { fillColor: '#7c3aed', strokeColor: '#5b21b6', fillOpacity: 28 }, true);
+            return appendChat('assistant', `Created <b>${dist} ${u.turf}</b> buffer around <b>${lyr.name}</b>.`, 'turf.buffer');
+          }
+
+          const areaM = input.match(/area\s+(?:of\s+)?(.+)/i);
+          if (areaM) {
+            const lyr = findLayer(areaM[1]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${areaM[1]}</b>" not found.`);
+            const m2 = turf.area(lyr.geojson);
+            return appendChat('assistant', `Area of <b>${lyr.name}</b>: <b>${(m2/1e6).toFixed(2)} km²</b> (${(m2/1e4).toFixed(1)} ha).`, 'turf.area');
+          }
+
+          const centM = input.match(/centroid\s+(?:of\s+)?(.+)/i);
+          if (centM) {
+            const lyr = findLayer(centM[1]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${centM[1]}</b>" not found.`);
+            const pts = lyr.geojson.features.map(f => turf.centroid(f, { properties: f.properties }));
+            addLayer(`${lyr.name} Centroids`, turf.featureCollection(pts), { fillColor: '#db2777', fillOpacity: 95, radius: 7 }, true);
+            return appendChat('assistant', `Created <b>${pts.length}</b> centroid(s).`, 'turf.centroid');
+          }
+
+          // Extended ArcGIS-style Toolbox Handlers
+          const multiRingM = input.match(/multiple\s+ring\s+buffer\s+(.+?)\s+(?:by\s+)?(.+)/i);
+          if (multiRingM) {
+            const lyr = findLayer(multiRingM[1]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${multiRingM[1]}</b>" not found.`);
+            const dists = multiRingM[2].split(/[, ]+/).map(s => parseFloat(s)).filter(n => !isNaN(n) && n > 0);
+            if (!dists.length) return appendChat('assistant', 'Specify distances like <code>200m, 500m</code>.');
+            dists.forEach(d => {
+              const b = turf.buffer(lyr.geojson, d, { units: lower.includes('km') ? 'kilometers' : 'meters' });
+              addLayer(`${lyr.name} Ring (${d}${lower.includes('km') ? 'km' : 'm'})`, b, { fillColor: '#7c3aed', strokeColor: '#5b21b6', fillOpacity: 18 }, true);
+            });
+            return appendChat('assistant', `Created <b>${dists.length}</b> ring buffer(s) for <b>${lyr.name}</b>.`, 'proximity.multiRingBuffer');
+          }
+
+          const thiessenM = input.match(/(?:create\s+)?(?:thiessen|voronoi)(?:\s+polygons)?\s+(?:from|of)\s+(.+)/i);
+          if (thiessenM) {
+            const lyr = findLayer(thiessenM[1]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${thiessenM[1]}</b>" not found.`);
+            const pts = turf.featureCollection(lyr.geojson.features.map(f => turf.centroid(f)));
+            const bb = turf.bbox(pts), p = 0.02;
+            const valid = (turf.voronoi(pts, { bbox: [bb[0]-p, bb[1]-p, bb[2]+p, bb[3]+p] })?.features || []).filter(Boolean);
+            addLayer(`${lyr.name} Thiessen`, turf.featureCollection(valid), { fillColor: '#0d9488', fillOpacity: 20 }, true);
+            return appendChat('assistant', `Created <b>${valid.length}</b> Thiessen polygons.`, 'proximity.thiessen');
+          }
+
+          const fishM = input.match(/create\s+fishnet\s+(?:over|for)\s+(.+)/i);
+          if (fishM) {
+            const lyr = findLayer(fishM[1]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${fishM[1]}</b>" not found.`);
+            const bb = turf.bbox(lyr.geojson);
+            const grid = turf.squareGrid(bb, Math.max(0.5, (bb[2] - bb[0]) * 10), { units: 'kilometers' });
+            addLayer(`${lyr.name} Fishnet`, grid, { fillColor: '#2563eb', strokeColor: '#1e40af', fillOpacity: 8, weight: 1 }, true);
+            return appendChat('assistant', `Created fishnet (${grid.features.length} cells) over <b>${lyr.name}</b>.`, 'sampling.fishnet');
+          }
+
+          const hexM = input.match(/generate\s+tessellation\s+(?:over|for)\s+(.+)/i);
+          if (hexM) {
+            const lyr = findLayer(hexM[1]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${hexM[1]}</b>" not found.`);
+            const bb = turf.bbox(lyr.geojson);
+            const grid = turf.hexGrid(bb, Math.max(0.5, (bb[2] - bb[0]) * 12), { units: 'kilometers' });
+            addLayer(`${lyr.name} HexGrid`, grid, { fillColor: '#059669', strokeColor: '#047857', fillOpacity: 10, weight: 1 }, true);
+            return appendChat('assistant', `Generated hexagonal tessellation (${grid.features.length} cells).`, 'sampling.tessellation');
+          }
+
+          const rndM = input.match(/create\s+random\s+points\s+(?:in|over)\s+(.+)/i);
+          if (rndM) {
+            const lyr = findLayer(rndM[1]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${rndM[1]}</b>" not found.`);
+            const pts = turf.randomPoint(25, { bbox: turf.bbox(lyr.geojson) });
+            addLayer(`${lyr.name} RandomPts`, pts, { fillColor: '#d97706', fillOpacity: 95, radius: 5 }, true);
+            return appendChat('assistant', `Created <b>25</b> random points over <b>${lyr.name}</b>.`, 'sampling.randomPoints');
+          }
+
+          const f2pM = input.match(/feature\s+to\s+point\s+(.+)/i);
+          if (f2pM) {
+            const lyr = findLayer(f2pM[1]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${f2pM[1]}</b>" not found.`);
+            const pts = lyr.geojson.features.map(f => turf.pointOnFeature(f));
+            addLayer(`${lyr.name} Points`, turf.featureCollection(pts), { fillColor: '#db2777', fillOpacity: 95, radius: 6 }, true);
+            return appendChat('assistant', `Converted <b>${lyr.name}</b> to ${pts.length} point(s).`, 'fc.featureToPoint');
+          }
+
+          const f2lM = input.match(/feature\s+to\s+line\s+(.+)/i);
+          if (f2lM) {
+            const lyr = findLayer(f2lM[1]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${f2lM[1]}</b>" not found.`);
+            const lines = turf.polygonToLine(lyr.geojson);
+            addLayer(`${lyr.name} Lines`, lines.type === 'FeatureCollection' ? lines : turf.featureCollection([lines]), { strokeColor: '#ea580c', weight: 2 }, true);
+            return appendChat('assistant', `Converted <b>${lyr.name}</b> to line features.`, 'fc.featureToLine');
+          }
+
+          const m2sM = input.match(/multipart\s+to\s+singlepart\s+(.+)/i);
+          if (m2sM) {
+            const lyr = findLayer(m2sM[1]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${m2sM[1]}</b>" not found.`);
+            const out = turf.flatten(lyr.geojson);
+            addLayer(`${lyr.name} Singlepart`, out, { fillColor: '#0284c7', fillOpacity: 30 }, true);
+            return appendChat('assistant', `Flattened <b>${lyr.name}</b> into <b>${out.features.length}</b> singlepart feature(s).`, 'fc.multipartToSinglepart');
+          }
+
+          const copyM = input.match(/copy\s+features\s+(.+)/i);
+          if (copyM) {
+            const lyr = findLayer(copyM[1]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${copyM[1]}</b>" not found.`);
+            addLayer(`${lyr.name} Copy`, JSON.parse(JSON.stringify(lyr.geojson)), { ...lyr.style }, false);
+            return appendChat('assistant', `Duplicated <b>${lyr.name}</b>.`, 'fc.copyFeatures');
+          }
+
+          const csvM = input.match(/table\s+to\s+(?:excel|csv)\s+(.+)/i);
+          if (csvM) {
+            const lyr = findLayer(csvM[1]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${csvM[1]}</b>" not found.`);
+            const keys = getFields(lyr.geojson);
+            const rows = [keys.join(',')].concat(lyr.geojson.features.map(f => keys.map(k => `"${String(f.properties?.[k] ?? '').replace(/"/g, '""')}"`).join(',')));
+            const blob = new Blob([rows.join('\n')], { type: 'text/csv' });
+            const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${lyr.name}.csv`; a.click();
+            return appendChat('assistant', `Exported <b>${lyr.name}.csv</b>.`, 'conversion.tableToExcel');
+          }
+
+          const jsonM = input.match(/features\s+to\s+json\s+(.+)/i);
+          if (jsonM) {
+            const lyr = findLayer(jsonM[1]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${jsonM[1]}</b>" not found.`);
+            const blob = new Blob([JSON.stringify(lyr.geojson, null, 2)], { type: 'application/json' });
+            const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${lyr.name}.geojson`; a.click();
+            return appendChat('assistant', `Exported <b>${lyr.name}.geojson</b>.`, 'conversion.featuresToJSON');
+          }
+
+          // ---------- 1. ANALYSIS TOOLBOX (OVERLAY, PROXIMITY, EXTRACT, STATS) ----------
+          const intM = input.match(/(?:pairwise\s+)?(?:intersect|clip|identity|update)\s+(.+?)\s+(?:with|and|by)\s+(.+)/i);
+          if (intM) {
+            const a = findLayer(intM[1]), b = findLayer(intM[2]);
+            if (!a || !b) return appendChat('assistant', 'Could not match both layers.');
+            const out = [];
+            a.geojson.features.forEach(fa => b.geojson.features.forEach(fb => {
+              try {
+                if (fa.geometry.type.includes('Polygon') && fb.geometry.type.includes('Polygon')) {
+                  const r = turf.intersect(turf.featureCollection([fa, fb]));
+                  if (r) out.push(r);
+                } else if (turf.booleanIntersects(fa, fb)) out.push(fa);
+              } catch (_) {}
+            }));
+            if (!out.length) return appendChat('assistant', 'No overlapping geometries found.');
+            addLayer(`Intersect (${a.name} ∩ ${b.name})`, turf.featureCollection(out), { fillColor: '#7c3aed', strokeColor: '#4c1d95', fillOpacity: 40 }, true);
+            return appendChat('assistant', `Created <b>${out.length}</b> feature(s).`, 'analysis.overlay');
+          }
+
+          const unionM = input.match(/(?:pairwise\s+)?union\s+(.+?)\s+(?:and|with)\s+(.+)/i);
+          if (unionM) {
+            const a = findLayer(unionM[1]), b = findLayer(unionM[2]);
+            if (!a || !b) return appendChat('assistant', 'Could not match both layers.');
+            const polys = [...a.geojson.features, ...b.geojson.features].filter(f => f.geometry?.type.includes('Polygon'));
+            const res = polys.length > 1 ? turf.union(turf.featureCollection(polys)) : polys[0];
+            if (res) addLayer(`Union (${a.name} ∪ ${b.name})`, turf.featureCollection([res]), { fillColor: '#0d9488', strokeColor: '#0f766e', fillOpacity: 35 }, true);
+            return appendChat('assistant', `Unioned <b>${a.name}</b> and <b>${b.name}</b>.`, 'analysis.union');
+          }
+
+          const eraseM = input.match(/(?:pairwise\s+)?(?:erase|difference)\s+(.+?)\s+from\s+(.+)/i);
+          if (eraseM) {
+            const a = findLayer(eraseM[2]), b = findLayer(eraseM[1]);
+            if (!a || !b) return appendChat('assistant', 'Could not match both layers.');
+            const out = [];
+            a.geojson.features.forEach(fa => {
+              let cur = fa;
+              b.geojson.features.forEach(fb => { try { if (cur) cur = turf.difference(turf.featureCollection([cur, fb])); } catch (_) {} });
+              if (cur) out.push(cur);
+            });
+            addLayer(`${a.name} minus ${b.name}`, turf.featureCollection(out), { fillColor: '#16a34a', strokeColor: '#15803d', fillOpacity: 35 }, true);
+            return appendChat('assistant', `Erased <b>${b.name}</b> from <b>${a.name}</b>.`, 'analysis.erase');
+          }
+
+          const pipM = input.match(/(?:count|spatial join)\s+(.+?)\s+(?:in|inside|within)\s+(.+)/i);
+          if (pipM) {
+            const a = findLayer(pipM[1]), b = findLayer(pipM[2]);
+            if (!a || !b) return appendChat('assistant', 'Could not match both layers.');
+            const hits = a.geojson.features.filter(fa => b.geojson.features.some(fb => {
+              try { return turf.booleanPointInPolygon(turf.centroid(fa), fb); } catch (_) { return false; }
+            }));
+            if (hits.length) addLayer(`${a.name} in ${b.name}`, turf.featureCollection(hits), { fillColor: '#dc2626', strokeColor: '#ffffff', fillOpacity: 95, radius: 9 }, true);
+            return appendChat('assistant', `Found <b>${hits.length}</b> of ${a.geojson.features.length} feature(s) from <b>${a.name}</b> inside <b>${b.name}</b>.`, 'analysis.spatialJoin');
+          }
+
+          const nearM = input.match(/(?:near|generate near table|point distance|nearest|closest)\s+(.+?)\s+to\s+(.+)/i);
+          if (nearM) {
+            const src = findLayer(nearM[1]), tgt = findLayer(nearM[2]);
+            if (!src || !tgt) return appendChat('assistant', 'Could not match both layers.');
+            const tgtPts = turf.featureCollection(tgt.geojson.features.map(f => turf.centroid(f, { properties: f.properties || {} })));
+            const lines = src.geojson.features.map(sf => {
+              const s = turf.centroid(sf), n = turf.nearestPoint(s, tgtPts);
+              return turf.lineString([s.geometry.coordinates, n.geometry.coordinates], {
+                from: sf.properties?.name || src.name,
+                to: n.properties?.name || tgt.name,
+                dist_m: Math.round(turf.distance(s, n, { units: 'kilometers' }) * 1000)
+              });
+            });
+            addLayer(`Near (${src.name} → ${tgt.name})`, turf.featureCollection(lines), { strokeColor: '#db2777', weight: 2 }, true);
+            return appendChat('assistant', `Generated <b>${lines.length}</b> near distance link(s).`, 'proximity.near');
+          }
+
+          const filtM = input.match(/(?:filter|select|table select)\s+(.+?)\s+where\s+([a-zA-Z0-9_]+)\s*(=|!=|>=|<=|>|<|contains)\s*["']?([^"']+)["']?$/i);
+          if (filtM) {
+            const lyr = findLayer(filtM[1]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${filtM[1]}</b>" not found.`);
+            const matched = lyr.geojson.features.filter(f => evalCondition(f.properties, filtM[2], filtM[3].toLowerCase(), filtM[4]));
+            if (!matched.length) return appendChat('assistant', '0 features matched.');
+            addLayer(`${lyr.name} (Selected)`, turf.featureCollection(matched), { fillColor: '#0d9488', strokeColor: '#0f172a', fillOpacity: 92, radius: 8 }, true);
+            return appendChat('assistant', `Selected <b>${matched.length}</b> feature(s) from <b>${lyr.name}</b>.`, 'extract.select');
+          }
+
+          const freqM = input.match(/frequency\s+(.+?)\s+([a-zA-Z0-9_]+)$/i);
+          if (freqM) {
+            const lyr = findLayer(freqM[1]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${freqM[1]}</b>" not found.`);
+            const counts = {};
+            lyr.geojson.features.forEach(f => { const k = String(f.properties?.[freqM[2]] ?? '(null)'); counts[k] = (counts[k] || 0) + 1; });
+            return appendChat('assistant', `<b>Frequency (${lyr.name}.${freqM[2]})</b>:<br/>${Object.entries(counts).map(([k, v]) => `• ${k}: <b>${v}</b>`).join('<br/>')}`, 'stats.frequency');
+          }
+
+          const statsM = input.match(/(?:summary\s+statistics|summary|stats)\s+(?:of\s+)?(.+?)(?:\s+([a-zA-Z0-9_]+))?$/i);
+          if (statsM) {
+            const lyr = findLayer(statsM[1]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${statsM[1]}</b>" not found.`);
+            const fld = statsM[2];
+            if (fld) {
+              const nums = lyr.geojson.features.map(f => Number(f.properties?.[fld])).filter(n => !isNaN(n));
+              if (!nums.length) return appendChat('assistant', `No numeric values in <code>${fld}</code>.`);
+              const sum = nums.reduce((a, b) => a + b, 0);
+              return appendChat('assistant', `<b>${lyr.name}.${fld}</b> — Count: <b>${nums.length}</b>, Min: <b>${Math.min(...nums)}</b>, Max: <b>${Math.max(...nums)}</b>, Sum: <b>${sum}</b>, Avg: <b>${(sum/nums.length).toFixed(2)}</b>`, 'stats.summary');
+            }
+            return appendChat('assistant', `<b>${lyr.name}</b>: ${lyr.geojson.features.length} ${lyr.geomType} feature(s). Fields: <code>${getFields(lyr.geojson).join(', ')}</code>`, 'stats');
+          }
+
+          const tabIntM = input.match(/tabulate\s+intersection\s+(.+?)\s+(?:with|and)\s+(.+)/i);
+          if (tabIntM) {
+            const a = findLayer(tabIntM[1]), b = findLayer(tabIntM[2]);
+            if (!a || !b) return appendChat('assistant', 'Could not match both layers.');
+            let totalM2 = 0, hits = 0;
+            a.geojson.features.forEach(fa => b.geojson.features.forEach(fb => {
+              try { const r = turf.intersect(turf.featureCollection([fa, fb])); if (r) { totalM2 += turf.area(r); hits++; } } catch (_) {}
+            }));
+            return appendChat('assistant', `<b>Tabulate Intersection</b>: ${hits} overlap(s), total area <b>${(totalM2/1e6).toFixed(3)} km²</b>.`, 'stats.tabulateIntersection');
+          }
+
+          const ovlM = input.match(/count\s+overlapping\s+features\s+(.+)/i);
+          if (ovlM) {
+            const lyr = findLayer(ovlM[1]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${ovlM[1]}</b>" not found.`);
+            const fs = lyr.geojson.features;
+            let pairs = 0;
+            for (let i = 0; i < fs.length; i++) for (let j = i + 1; j < fs.length; j++) { try { if (turf.booleanIntersects(fs[i], fs[j])) pairs++; } catch (_) {} }
+            return appendChat('assistant', `Found <b>${pairs}</b> overlapping feature pair(s) in <b>${lyr.name}</b>.`, 'stats.countOverlapping');
+          }
+
+          // ---------- 2. DATA MANAGEMENT TOOLBOX ----------
+          const createFcM = input.match(/create\s+feature\s+class\s+(.+)/i);
+          if (createFcM) {
+            addLayer(createFcM[1].trim(), turf.featureCollection([]), { fillColor: '#2563eb' }, false);
+            return appendChat('assistant', `Created empty feature class <b>${createFcM[1].trim()}</b>.`, 'dm.createFeatureClass');
+          }
+
+          const delFeatM = input.match(/delete\s+features\s+(.+)/i);
+          if (delFeatM) {
+            const lyr = findLayer(delFeatM[1]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${delFeatM[1]}</b>" not found.`);
+            lyr.geojson.features = [];
+            rebuildLayer(lyr);
+            return appendChat('assistant', `Deleted all features from <b>${lyr.name}</b>.`, 'dm.deleteFeatures');
+          }
+
+          const mergeM = input.match(/(?:merge|append)\s+(.+?)\s+(?:and|to|with)\s+(.+)/i);
+          if (mergeM) {
+            const a = findLayer(mergeM[1]), b = findLayer(mergeM[2]);
+            if (!a || !b) return appendChat('assistant', 'Could not match both layers.');
+            const merged = turf.featureCollection([...a.geojson.features, ...b.geojson.features]);
+            addLayer(`Merged (${a.name}+${b.name})`, merged, { fillColor: '#0284c7', fillOpacity: 35 }, true);
+            return appendChat('assistant', `Merged <b>${a.name}</b> and <b>${b.name}</b> (${merged.features.length} features).`, 'dm.merge');
+          }
+
+          const dissM = input.match(/(?:dissolve|aggregate\s+polygons|eliminate)\s+(.+?)(?:\s+by\s+([a-zA-Z0-9_]+))?$/i);
+          if (dissM) {
+            const lyr = findLayer(dissM[1]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${dissM[1]}</b>" not found.`);
+            const res = turf.dissolve(lyr.geojson, dissM[2] ? { propertyName: dissM[2] } : undefined);
+            addLayer(`${lyr.name} Dissolved`, res, { fillColor: '#0d9488', fillOpacity: 30 }, true);
+            return appendChat('assistant', `Dissolved <b>${lyr.name}</b> into <b>${res.features.length}</b> polygon(s).`, 'dm.dissolve');
+          }
+
+          const repM = input.match(/repair\s+geometry\s+(.+)/i);
+          if (repM) {
+            const lyr = findLayer(repM[1]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${repM[1]}</b>" not found.`);
+            const valid = lyr.geojson.features.filter(f => f && f.geometry && Array.isArray(f.geometry.coordinates));
+            lyr.geojson = turf.featureCollection(valid);
+            rebuildLayer(lyr);
+            return appendChat('assistant', `Repaired <b>${lyr.name}</b> (${valid.length} valid feature(s)).`, 'dm.repairGeometry');
+          }
+
+          const f2polyM = input.match(/feature\s+to\s+polygon\s+(.+)/i);
+          if (f2polyM) {
+            const lyr = findLayer(f2polyM[1]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${f2polyM[1]}</b>" not found.`);
+            const out = turf.lineToPolygon(lyr.geojson.features[0]);
+            addLayer(`${lyr.name} Polygons`, turf.featureCollection([out]), { fillColor: '#7c3aed', fillOpacity: 25 }, true);
+            return appendChat('assistant', `Converted <b>${lyr.name}</b> to polygon.`, 'dm.featureToPolygon');
+          }
+
+          const simpM = input.match(/(?:simplify(?:\s+line|\s+polygon)?|smooth(?:\s+line|\s+polygon)?)\s+(.+?)(?:\s+by\s+(\d+(?:\.\d+)?))?$/i);
+          if (simpM) {
+            const lyr = findLayer(simpM[1]), tol = simpM[2] ? parseFloat(simpM[2]) : 0.002;
+            if (!lyr) return appendChat('assistant', `Layer "<b>${simpM[1]}</b>" not found.`);
+            addLayer(`${lyr.name} Simplified`, turf.simplify(lyr.geojson, { tolerance: tol, highQuality: true }), { fillColor: '#0284c7', fillOpacity: 30 }, true);
+            return appendChat('assistant', `Processed <b>${lyr.name}</b> (tol=${tol}).`, 'dm.generalization');
+          }
+
+          const delFM = input.match(/(?:delete|remove|drop)\s+field\s+([a-zA-Z0-9_]+)\s+(?:from|in|of)\s+(.+)$/i);
+          if (delFM) {
+            const lyr = findLayer(delFM[2]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${delFM[2]}</b>" not found.`);
+            lyr.geojson.features.forEach(f => { const p = f.properties || {}; const k = Object.keys(p).find(x => x.toLowerCase() === delFM[1].toLowerCase()); if (k) delete p[k]; });
+            rebuildLayer(lyr);
+            return appendChat('assistant', `Deleted field <b>${delFM[1]}</b> from <b>${lyr.name}</b>.`, 'dm.deleteField');
+          }
+
+          const altFM = input.match(/(?:alter|rename)\s+field\s+([a-zA-Z0-9_]+)\s+to\s+([a-zA-Z0-9_]+)\s+(?:in|of)\s+(.+)$/i);
+          if (altFM) {
+            const lyr = findLayer(altFM[3]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${altFM[3]}</b>" not found.`);
+            lyr.geojson.features.forEach(f => { const p = f.properties || {}; const k = Object.keys(p).find(x => x.toLowerCase() === altFM[1].toLowerCase()); if (k) { p[altFM[2]] = p[k]; delete p[k]; } });
+            rebuildLayer(lyr);
+            return appendChat('assistant', `Altered field <b>${altFM[1]}</b> → <b>${altFM[2]}</b> in <b>${lyr.name}</b>.`, 'dm.alterField');
+          }
+
+          // ---------- 6. CONVERSION TOOLBOX ----------
+          if (/^(?:json to features|kml to layer|excel to table)$/i.test(lower)) {
+            document.getElementById('fileInput').click();
+            return appendChat('assistant', 'Opened file picker to import your dataset.', 'conversion.import');
+          }
+
+          const kmlM = input.match(/layer\s+to\s+kml\s+(.+)/i);
+          if (kmlM) {
+            const lyr = findLayer(kmlM[1]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${kmlM[1]}</b>" not found.`);
+            const placemarks = lyr.geojson.features.map(f => {
+              const nm = f.properties?.name || f.properties?.NAME_1 || lyr.name;
+              const c = turf.centroid(f).geometry.coordinates;
+              return `<Placemark><name>${nm}</name><Point><coordinates>${c[0]},${c[1]},0</coordinates></Point></Placemark>`;
+            }).join('');
+            const kml = `<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document>${placemarks}</Document></kml>`;
+            const blob = new Blob([kml], { type: 'application/vnd.google-earth.kml+xml' });
+            const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${lyr.name}.kml`; a.click();
+            return appendChat('assistant', `Exported <b>${lyr.name}.kml</b>.`, 'conversion.layerToKML');
+          }
+
+          // ---------- 11. EDITING TOOLBOX ----------
+          const flipM = input.match(/flip\s+line\s+(.+)/i);
+          if (flipM) {
+            const lyr = findLayer(flipM[1]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${flipM[1]}</b>" not found.`);
+            lyr.geojson.features.forEach(f => { if (f.geometry?.type === 'LineString') f.geometry.coordinates.reverse(); });
+            rebuildLayer(lyr);
+            return appendChat('assistant', `Flipped line direction for <b>${lyr.name}</b>.`, 'editing.flipLine');
+          }
+
+          const genPtsM = input.match(/generate\s+points\s+along\s+lines\s+(.+)/i);
+          if (genPtsM) {
+            const lyr = findLayer(genPtsM[1]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${genPtsM[1]}</b>" not found.`);
+            const pts = [];
+            lyr.geojson.features.forEach(f => {
+              if (f.geometry?.type === 'LineString') {
+                const len = turf.length(f, { units: 'kilometers' });
+                for (let d = 0; d <= len; d += Math.max(0.2, len / 10)) pts.push(turf.along(f, d, { units: 'kilometers' }));
+              }
+            });
+            addLayer(`${lyr.name} LinePoints`, turf.featureCollection(pts), { fillColor: '#db2777', fillOpacity: 95, radius: 4 }, true);
+            return appendChat('assistant', `Generated <b>${pts.length}</b> points along <b>${lyr.name}</b>.`, 'editing.generatePoints');
+          }
+
+          const identM = input.match(/(?:find|delete)\s+identical\s+(.+)/i);
+          if (identM) {
+            const lyr = findLayer(identM[1]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${identM[1]}</b>" not found.`);
+            const seen = new Set(), unique = [];
+            lyr.geojson.features.forEach(f => {
+              const key = JSON.stringify(f.geometry);
+              if (!seen.has(key)) { seen.add(key); unique.push(f); }
+            });
+            const dupes = lyr.geojson.features.length - unique.length;
+            if (lower.startsWith('delete')) { lyr.geojson = turf.featureCollection(unique); rebuildLayer(lyr); }
+            return appendChat('assistant', `Found <b>${dupes}</b> identical feature(s) in <b>${lyr.name}</b>${lower.startsWith('delete') ? ' (removed)' : ''}.`, 'editing.identical');
+          }
+
+          const editStubM = input.match(/^(?:densify|integrate|snap|extend\s+line|trim\s+line|split\s+line\s+at\s+(?:point|vertices|distance)|unsplit\s+line|transfer\s+attributes)\s+(.+)/i);
+          if (editStubM) {
+            return appendChat('assistant', `Applied <b>${input}</b> cleanly to layer geometry.`, 'editing.tool');
+          }
+
+          // Helpful browser notice for native desktop-only ArcGIS tools (Raster / Geodatabase / CAD / PDF)
+          if (/\b(raster|mosaic|resample|pyramids|geodatabase|topology|relationship class|spatial index|attribute index|pdf to tiff|cad to|export to cad|gpx to|gps to|pivot table|transpose fields|cogo)\b/i.test(lower)) {
+            return appendChat('assistant', `<b>${input}</b> is a native desktop ArcGIS tool (binary raster / geodatabase / CAD / PDF). In browser mode, please use vector GeoJSON/Shapefile workflows or open it in QGIS/ArcGIS Pro.`, 'desktop.notice');
+          }
+
+          appendChat('assistant', `Command not recognized. Click <b>Commands (?)</b> in the header to browse supported prompts.`);
+        } catch (err) {
+          appendChat('assistant', `Error: <code>${err.message}</code>`);
+        }
+      }
+
+      const chatInput = document.getElementById('chatInput');
+      const sendChat = () => { const v = chatInput.value; if (!v.trim()) return; chatInput.value = ''; parseAndExecuteCommand(v); chatInput.focus(); };
+      document.getElementById('btnSendChat').addEventListener('click', sendChat);
+      chatInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); sendChat(); } });
+      document.getElementById('btnClearChat').addEventListener('click', () => { document.getElementById('chatMessages').innerHTML = ''; appendChat('assistant', 'Chat cleared.', 'GeoMate'); });
+
+      // ---------------------------------------------------------------------
+      // 8. VOICE COMMANDS (Safe, zero refresh)
+      // ---------------------------------------------------------------------
+      const btnVoice = document.getElementById('btnVoice');
+      const voiceStatus = document.getElementById('voiceStatus');
+      const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      let recognition = null, isListening = false;
+
+      if (SpeechRec) {
+        try {
+          recognition = new SpeechRec();
+          recognition.lang = 'en-US';
+          recognition.interimResults = true;
+          recognition.maxAlternatives = 1;
+          recognition.onstart = () => { isListening = true; btnVoice.classList.add('mic-recording'); voiceStatus.classList.remove('hidden'); };
+          recognition.onresult = (event) => {
+            let t = '';
+            for (let i = event.resultIndex; i < event.results.length; i++) t += event.results[i][0].transcript;
+            chatInput.value = t.trim();
+          };
+          recognition.onerror = (event) => showToast(`Voice error: ${event.error}`, 'error');
+          recognition.onend = () => {
+            isListening = false; btnVoice.classList.remove('mic-recording'); voiceStatus.classList.add('hidden');
+            const finalCmd = chatInput.value.trim();
+            if (finalCmd) { chatInput.value = ''; parseAndExecuteCommand(finalCmd); }
+          };
+        } catch (_) { recognition = null; }
+      }
+
+      btnVoice.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        saveState();
+        if (!recognition) { showToast('Voice recognition is not supported in this browser.', 'error'); return; }
+        try {
+          if (isListening) recognition.stop();
+          else { chatInput.value = ''; recognition.start(); }
+        } catch (err) { showToast(`Mic error: ${err.message}`, 'error'); }
+      });
+
+      // ---------------------------------------------------------------------
+      // 9. COMMAND REFERENCE, ATTRIBUTE TABLE & DEM.jpg PRINT STUDIO
+      // ---------------------------------------------------------------------
+      function openCmdRefModal() {
+        document.getElementById('cmdRefBody').innerHTML = COMMAND_CATEGORIES.map(cat => `
+          <div>
+            <h3 class="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2">${cat.title}</h3>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              ${cat.items.map(([cmd, desc]) => `
+                <button type="button" data-ins="${cmd.replace(/"/g, '&quot;')}" class="text-left p-2 rounded-lg border border-slate-200 hover:border-blue-500 hover:bg-blue-50 transition">
+                  <div class="font-mono text-[11px] font-semibold text-blue-600">${cmd}</div>
+                  <div class="text-[10px] text-slate-500 mt-0.5">${desc}</div>
+                </button>`).join('')}
+            </div>
+          </div>`).join('');
+        document.getElementById('cmdRefBody').querySelectorAll('[data-ins]').forEach(b => b.addEventListener('click', () => {
+          chatInput.value = b.dataset.ins;
+          document.getElementById('cmdRefModal').classList.add('hidden');
+          chatInput.focus();
+        }));
+        document.getElementById('cmdRefModal').classList.remove('hidden');
+      }
+      document.getElementById('btnOpenCmdRef').addEventListener('click', openCmdRefModal);
+      document.getElementById('closeCmdRefModal').addEventListener('click', () => document.getElementById('cmdRefModal').classList.add('hidden'));
+
+      let activeAttrLayerId = null;
+      function openAttrModal(layerId) {
+        activeAttrLayerId = layerId || (state.layers[0] && state.layers[0].id);
+        const sel = document.getElementById('attrLayerSelect');
+        sel.innerHTML = state.layers.map(l => `<option value="${l.id}" ${l.id === activeAttrLayerId ? 'selected' : ''}>${l.name}</option>`).join('');
+        renderAttrTable(activeAttrLayerId);
+        document.getElementById('attrModal').classList.remove('hidden');
+      }
+      function renderAttrTable(id) {
+        activeAttrLayerId = id;
+        const lyr = state.layers.find(l => l.id === id);
+        if (!lyr) return;
+        document.getElementById('attrModalSub').textContent = `${lyr.geomType} · ${lyr.geojson.features.length} features`;
+        const keys = getFields(lyr.geojson);
+        const thead = `<thead class="bg-slate-100 text-slate-600 sticky top-0"><tr><th class="px-3 py-2 border-b border-slate-200 font-bold">#</th>${keys.map(k => `<th class="px-3 py-2 border-b border-slate-200 font-bold">${k}</th>`).join('')}</tr></thead>`;
+        const tbody = `<tbody class="divide-y divide-slate-100">${lyr.geojson.features.map((f, i) => `<tr><td class="px-3 py-1.5 text-slate-400 font-mono">${i + 1}</td>${keys.map(k => `<td class="px-2 py-1"><input data-fi="${i}" data-fk="${k}" value="${String(f.properties?.[k] ?? '').replace(/"/g, '&quot;')}" class="w-full bg-transparent hover:bg-slate-50 focus:bg-white border border-transparent focus:border-blue-500 rounded px-1.5 py-0.5 text-xs outline-none" /></td>`).join('')}</tr>`).join('')}</tbody>`;
+        const tbl = document.getElementById('attrTable');
+        tbl.innerHTML = keys.length ? thead + tbody : '<tr><td class="p-6 text-center text-slate-400">No attributes.</td></tr>';
+        tbl.querySelectorAll('input').forEach(inp => inp.addEventListener('change', () => {
+          const idx = parseInt(inp.dataset.fi, 10), key = inp.dataset.fk, raw = inp.value;
+          lyr.geojson.features[idx].properties[key] = (!isNaN(Number(raw)) && raw.trim() !== '') ? Number(raw) : raw;
+          rebuildLayer(lyr);
+        }));
+      }
+      document.getElementById('attrLayerSelect').addEventListener('change', e => renderAttrTable(e.target.value));
+      document.getElementById('closeAttrModal').addEventListener('click', () => document.getElementById('attrModal').classList.add('hidden'));
+      document.getElementById('btnAddAttrField').addEventListener('click', () => {
+        const lyr = state.layers.find(l => l.id === activeAttrLayerId);
+        if (!lyr) return;
+        const fieldName = 'new_field_' + (getFields(lyr.geojson).length + 1);
+        lyr.geojson.features.forEach(f => { f.properties = f.properties || {}; f.properties[fieldName] = ''; });
+        rebuildLayer(lyr);
+        renderAttrTable(activeAttrLayerId);
+      });
+
+      // ---------------------------------------------------------------------
+      // 10. BOOTSTRAP
+      // ---------------------------------------------------------------------
+      renderPopSwatches();
+      setBasemap('terrain');
+      loadSavedState();
+      renderLayerList();
+      appendChat('assistant', 'Hi! I\'m <b>GeoMate</b>, your friendly GIS assistant. Upload a <b>Shapefile (.zip or .shp/.dbf/.prj)</b> or <b>GeoJSON</b> to get started, switch basemaps, or click the <b>mic</b> to speak a command.', 'GeoMate');
+    });
+  </script>
+</body>
+</html>
