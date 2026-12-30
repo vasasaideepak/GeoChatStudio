@@ -1375,9 +1375,25 @@ function renderLayerList() {
           list.innerHTML = '<div class="text-center text-xs text-slate-400 py-8 px-3">No layers loaded.<br/>Upload a Shapefile or GeoJSON to begin.</div>';
           return;
         }
-        const getFeatureLabel = (f, idx) => {
+        const getFeatureLabel = (f, idx, lyr) => {
           const p = f.properties || {};
-          return p.NAME_1 || p.NAME_2 || p.NAME_3 || p.ST_NM || p.DISTRICT || p.VARNAME_1 || p.name || p.NAME || p.title || `Feature ${idx + 1}`;
+          // 1. If user chose a label field, always use that first
+          if (lyr && lyr.labels && lyr.labels.enabled && lyr.labels.field && p[lyr.labels.field]) {
+            return String(p[lyr.labels.field]);
+          }
+          // 2. Auto-pick the most specific text field that varies across features
+          if (lyr && lyr.geojson && lyr.geojson.features.length > 1) {
+            const feats = lyr.geojson.features;
+            const preferred = Object.keys(p).filter(k => /(name|dist|taluk|mandal|village|ward|city|town|state|block|zone|label|title|id)/i.test(k));
+            const candidates = [...new Set([...preferred, ...Object.keys(p)])];
+            // Pick the first text field whose values are NOT all identical (skips NAME_1="Telangana" when clipping districts)
+            for (const k of candidates.reverse()) {
+              const vals = new Set(feats.slice(0, 25).map(ft => String(ft.properties?.[k] ?? '').trim()).filter(Boolean));
+              if (vals.size > 1 && isNaN(Number(String(p[k]).trim()))) return String(p[k]);
+            }
+          }
+          // 3. Fallback for single-feature layers
+          return p.NAME_3 || p.NAME_2 || p.DISTRICT || p.NAME_1 || p.ST_NM || p.name || p.NAME || p.title || Object.values(p).find(v => typeof v === 'string' && v.trim()) || `Feature ${idx + 1}`;
         };
 
         list.innerHTML = [...state.layers].reverse().map(l => {
@@ -1403,7 +1419,7 @@ function renderLayerList() {
                     <input type="checkbox" data-feat-vis="${l.id}" data-feat-idx="${fi}" ${isVis ? 'checked' : ''} class="accent-blue-600 w-3 h-3 shrink-0 cursor-pointer" title="Show / Hide feature" />
                     <input type="color" data-feat-col="${l.id}" data-feat-idx="${fi}" value="${fColor}" class="w-3.5 h-3.5 rounded border border-slate-300 cursor-pointer p-0 bg-white shrink-0" title="Change feature color" />
                     <button type="button" data-feat-zoom="${l.id}" data-feat-idx="${fi}" class="flex-1 text-left px-1 py-0.5 rounded hover:bg-blue-50 ${isVis ? 'text-slate-700' : 'text-slate-400 line-through'} hover:text-blue-700 truncate transition">
-                      ${getFeatureLabel(f, fi)}
+                      ${getFeatureLabel(f, fi, l)}
                     </button>
                   </div>`;
                 }).join('')}
@@ -2152,7 +2168,29 @@ function renderLayerList() {
             addLayer(`Near (${src.name} → ${tgt.name})`, turf.featureCollection(lines), { strokeColor: '#db2777', weight: 2 }, true);
             return appendChat('assistant', `Generated <b>${lines.length}</b> near distance link(s).`, 'proximity.near');
           }
-
+// Natural Language Extract / Clip (e.g. "clip telangana districts", "show only telangana from IND_adm2")
+          const nlClipM = input.match(/^(?:clip|extract|get|give\s+me|show\s+only|filter|select)\s+(?:all\s+)?([a-zA-Z0-9 _-]+?)(?:\s+(?:districts?|states?|mandals?|villages?|features?|polygons?))?(?:\s+(?:from|in|of)\s+(.+?))?[.!?]*$/i);
+          if (nlClipM && !lower.includes(' where ') && !lower.includes(' by ') && !lower.includes(' with ')) {
+            const target = nlClipM[1].trim().toLowerCase();
+            const searchLayers = nlClipM[2] ? [findLayer(nlClipM[2])].filter(Boolean) : state.layers;
+            let matched = [], srcName = '';
+            for (const lyr of searchLayers) {
+              const hits = lyr.geojson.features.filter(f =>
+                Object.values(f.properties || {}).some(v => String(v || '').toLowerCase() === target || String(v || '').toLowerCase().includes(target))
+              );
+              if (hits.length) {
+                matched = hits;
+                srcName = lyr.name;
+                // Prefer multi-feature layers (like districts) if the user asked for "districts"
+                if (lower.includes('district') && hits.length > 1) break;
+              }
+            }
+            if (matched.length) {
+              const outName = `${nlClipM[1].trim()}${lower.includes('district') ? ' Districts' : ''}`;
+              addLayer(outName, turf.featureCollection(matched), { fillColor: '#0d9488', strokeColor: '#0f766e', fillOpacity: 35, weight: 2 }, true);
+              return appendChat('assistant', `Extracted <b>${outName}</b> (${matched.length} feature(s)) from <b>${srcName}</b>.`, 'nl.extract');
+            }
+          }
           const filtM = input.match(/(?:filter|select|table select)\s+(.+?)\s+where\s+([a-zA-Z0-9_]+)\s*(=|!=|>=|<=|>|<|contains)\s*["']?([^"']+)["']?$/i);
           if (filtM) {
             const lyr = findLayer(filtM[1]);
