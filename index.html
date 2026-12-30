@@ -1377,10 +1377,29 @@ function renderLayerList() {
         }
         const getFeatureLabel = (f, idx, lyr) => {
           const p = f.properties || {};
-          // 1. If user chose a label field, always use that first
+          // 1. If user picked a display field in the expanded dropdown, always use that
+          if (lyr && lyr.subLabelField && p[lyr.subLabelField] !== undefined && String(p[lyr.subLabelField]).trim()) {
+            return String(p[lyr.subLabelField]);
+          }
+          // 2. If user enabled map labels, use that field
           if (lyr && lyr.labels && lyr.labels.enabled && lyr.labels.field && p[lyr.labels.field]) {
             return String(p[lyr.labels.field]);
           }
+          // 3. Auto-pick NAME_3 / NAME_2 / DISTRICT / NAME_1 (skip TYPE/ENGTYPE columns)
+          const skipRe = /^(type|engtype|iso|id_|shape|objectid|fid)/i;
+          const feats = (lyr && lyr.geojson && lyr.geojson.features) || [];
+          const keys = Object.keys(p).filter(k => !skipRe.test(k));
+          const preferred = ['NAME_3', 'NAME_2', 'DISTRICT', 'DTNAME', 'TALUK', 'MANDAL', 'VILLAGE', 'NAME_1', 'ST_NM', 'name', 'NAME', 'title'];
+          for (const k of preferred) {
+            const actual = keys.find(x => x.toLowerCase() === k.toLowerCase());
+            if (!actual) continue;
+            if (feats.length > 1) {
+              const vals = new Set(feats.slice(0, 25).map(ft => String(ft.properties?.[actual] ?? '').trim()).filter(Boolean));
+              if (vals.size > 1) return String(p[actual]);
+            } else if (p[actual]) return String(p[actual]);
+          }
+          return keys.map(k => p[k]).find(v => typeof v === 'string' && v.trim()) || `Feature ${idx + 1}`;
+        };
           // 2. Auto-pick the most specific text field that varies across features
           if (lyr && lyr.geojson && lyr.geojson.features.length > 1) {
             const feats = lyr.geojson.features;
@@ -1410,8 +1429,16 @@ function renderLayerList() {
             : `<span class="w-4 shrink-0"></span>`;
 
           const hiddenArr = l.style.hiddenFeatures || [];
+          const flds = getFields(l.geojson);
           const subListHtml = (canExpand && isExp)
-            ? `<div class="mt-1.5 ml-5 pl-2 border-l-2 border-slate-200 max-h-44 overflow-y-auto space-y-1">
+            ? `<div class="mt-1.5 ml-5 pl-2 border-l-2 border-slate-200 max-h-48 overflow-y-auto space-y-1">
+                ${flds.length ? `<div class="flex items-center gap-1 pb-1 sticky top-0 bg-white">
+                  <span class="text-[9px] text-slate-400 font-semibold uppercase shrink-0">Show:</span>
+                  <select data-sub-fld="${l.id}" class="flex-1 bg-slate-50 border border-slate-200 rounded px-1 py-0.5 text-[10px] text-slate-700 focus:outline-none">
+                    <option value="">Auto</option>
+                    ${flds.map(fn => `<option value="${fn}" ${l.subLabelField === fn ? 'selected' : ''}>${fn}</option>`).join('')}
+                  </select>
+                </div>` : ''}
                 ${l.geojson.features.map((f, fi) => {
                   const isVis = !hiddenArr.includes(fi);
                   const fColor = getFeatureColor(f, fi, l.style);
@@ -1496,6 +1523,10 @@ function renderLayerList() {
           lyr.style.featureColors = lyr.style.featureColors || {};
           lyr.style.featureColors[idx] = el.value;
           rebuildLayer(lyr);
+        }));
+      list.querySelectorAll('[data-sub-fld]').forEach(sel => sel.addEventListener('change', () => {
+          const lyr = state.layers.find(l => l.id === sel.dataset.subFld);
+          if (lyr) { lyr.subLabelField = sel.value; renderLayerList(); }
         }));
         list.querySelectorAll('[data-rename]').forEach(el => el.addEventListener('dblclick', () => {
           const lyr = state.layers.find(l => l.id === el.dataset.rename);
@@ -2395,65 +2426,90 @@ function renderLayerList() {
           }
 
           // =================================================================
-          // LIVE WEATHER MAP (Free Open-Meteo API — Zero API Key)
-          // Example: "today's weather map of Telangana"
+          // =================================================================
+          // LIVE WEATHER MAP (District-Wise Choropleth Gradient — Open-Meteo)
+          // Example: "today's weather map of Andhra Pradesh"
           // =================================================================
           const weatherM = lower.match(/(?:today'?s?\s+)?weather\s+map\s+(?:of|for)\s+([a-zA-Z0-9 _-]+?)[.!?]*$/i);
           if (weatherM) {
             const place = weatherM[1].trim();
-            appendChat('assistant', `Fetching live weather data for <b>${place}</b> from Open-Meteo...`, 'weather.live');
+            const matchedLyr = findLayer(place) || state.layers.find(l => l.visible && l.geomType === 'Polygon' && l.geojson.features.length > 1);
+            appendChat('assistant', `Fetching live district-wise weather for <b>${place}</b> from Open-Meteo...`, 'weather.live');
             (async () => {
               try {
-                // Step 1: Geocode the requested state/city with Nominatim
+                const tempColor = (t, min, max) => {
+                  const ratio = max > min ? (t - min) / (max - min) : 0.5;
+                  // Smooth Blue → Cyan → Green → Yellow → Orange → Red gradient
+                  if (ratio < 0.2) return '#2563eb';
+                  if (ratio < 0.4) return '#06b6d4';
+                  if (ratio < 0.6) return '#22c55e';
+                  if (ratio < 0.8) return '#f59e0b';
+                  return '#dc2626';
+                };
+
+                // If a polygon layer (like Andhra Pradesh / Telangana districts) is loaded, color EVERY district directly!
+                if (matchedLyr && matchedLyr.geomType === 'Polygon') {
+                  const feats = JSON.parse(JSON.stringify(matchedLyr.geojson.features));
+                  const pts = feats.map(f => {
+                    const c = turf.centroid(f).geometry.coordinates;
+                    return { lon: Number(c[0].toFixed(4)), lat: Number(c[1].toFixed(4)) };
+                  });
+                  const lats = pts.map(p => p.lat).join(',');
+                  const lons = pts.map(p => p.lon).join(',');
+                  const wRes = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lats}&longitude=${lons}&current=temperature_2m,relative_humidity_2m,wind_speed_10m`);
+                  const wData = await wRes.json();
+                  const list = Array.isArray(wData) ? wData : [wData];
+                  const temps = list.map(d => d.current?.temperature_2m ?? 0);
+                  const minT = Math.min(...temps), maxT = Math.max(...temps);
+
+                  const colors = {};
+                  feats.forEach((f, i) => {
+                    const d = list[i] || {};
+                    const t = d.current?.temperature_2m ?? 0;
+                    f.properties = f.properties || {};
+                    f.properties.temp_c = t;
+                    f.properties.humidity_pct = d.current?.relative_humidity_2m ?? 0;
+                    f.properties.wind_kmh = d.current?.wind_speed_10m ?? 0;
+                    const nm = f.properties.NAME_2 || f.properties.DISTRICT || f.properties.NAME_1 || f.properties.name || `Area ${i + 1}`;
+                    f.properties.weather_label = `${nm}\n${t}°C`;
+                    colors[i] = tempColor(t, minT, maxT);
+                  });
+
+                  const lyrId = addLayer(`Weather: ${matchedLyr.name}`, turf.featureCollection(feats), { fillColor: '#f59e0b', strokeColor: '#ffffff', fillOpacity: 82, weight: 1.5 }, true);
+                  const newLyr = state.layers.find(l => l.id === lyrId);
+                  if (newLyr) {
+                    newLyr.style.featureColors = colors;
+                    newLyr.labels = { enabled: true, field: 'weather_label', size: 10, color: '#0f172a' };
+                    rebuildLayer(newLyr);
+                  }
+                  return appendChat('assistant', `Created <b>District Weather Gradient Map</b> on <b>${matchedLyr.name}</b> (${feats.length} districts via Open-Meteo).<br/>Range: <b style="color:#2563eb">${minT}°C</b> → <b style="color:#dc2626">${maxT}°C</b>`, 'weather.done');
+                }
+
+                // Fallback: Nominatim bounding box grid if no polygon layer is loaded
                 const gRes = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(place)}`);
                 const gData = await gRes.json();
-                if (!gData || !gData.length) {
-                  return appendChat('assistant', `Could not find location <b>${place}</b>.`, 'weather.error');
-                }
+                if (!gData || !gData.length) return appendChat('assistant', `Could not find <b>${place}</b>.`, 'weather.error');
                 const [s, n, w, e] = gData[0].boundingbox.map(Number);
-                const cols = 4, rows = 4;
                 const pts = [];
-                for (let r = 0; r < rows; r++) {
-                  for (let c = 0; c < cols; c++) {
-                    const lat = s + ((r + 0.5) / rows) * (n - s);
-                    const lon = w + ((c + 0.5) / cols) * (e - w);
-                    pts.push({ lat: Number(lat.toFixed(4)), lon: Number(lon.toFixed(4)) });
-                  }
-                }
-                // Step 2: Batch fetch live weather from Open-Meteo (free, trusted, no key)
-                const lats = pts.map(p => p.lat).join(',');
-                const lons = pts.map(p => p.lon).join(',');
-                const wRes = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lats}&longitude=${lons}&current=temperature_2m,relative_humidity_2m,wind_speed_10m`);
-                const wData = await wRes.json();
-                const list = Array.isArray(wData) ? wData : [wData];
-                const tempColor = (t) => t >= 34 ? '#dc2626' : t >= 30 ? '#ea580c' : t >= 26 ? '#f59e0b' : t >= 22 ? '#22c55e' : '#2563eb';
-                const features = list.map((d, i) => {
-                  const t = d.current?.temperature_2m ?? 0;
-                  const hum = d.current?.relative_humidity_2m ?? 0;
-                  const wind = d.current?.wind_speed_10m ?? 0;
-                  return {
-                    type: 'Feature',
-                    properties: {
-                      station: `${place} #${i + 1}`,
-                      temp_c: t,
-                      label: `${t}°C`,
-                      humidity_pct: hum,
-                      wind_kmh: wind
-                    },
-                    geometry: { type: 'Point', coordinates: [pts[i].lon, pts[i].lat] }
-                  };
-                });
-                const fc = turf.featureCollection(features);
-                const lyrId = addLayer(`Weather: ${place}`, fc, { fillColor: '#ea580c', strokeColor: '#ffffff', fillOpacity: 95, radius: 10 }, true);
+                for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) pts.push({ lat: +(s + ((r + 0.5) / 4) * (n - s)).toFixed(4), lon: +(w + ((c + 0.5) / 4) * (e - w)).toFixed(4) });
+                const wRes = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${pts.map(p=>p.lat).join(',')}&longitude=${pts.map(p=>p.lon).join(',')}&current=temperature_2m,relative_humidity_2m,wind_speed_10m`);
+                const list = [].concat(await wRes.json());
+                const temps = list.map(d => d.current?.temperature_2m ?? 0);
+                const minT = Math.min(...temps), maxT = Math.max(...temps);
+                const features = list.map((d, i) => ({
+                  type: 'Feature',
+                  properties: { temp_c: d.current?.temperature_2m ?? 0, label: `${d.current?.temperature_2m ?? 0}°C` },
+                  geometry: { type: 'Point', coordinates: [pts[i].lon, pts[i].lat] }
+                }));
+                const lyrId = addLayer(`Weather: ${place}`, turf.featureCollection(features), { fillColor: '#ea580c', strokeColor: '#ffffff', fillOpacity: 95, radius: 10 }, true);
                 const lyr = state.layers.find(l => l.id === lyrId);
                 if (lyr) {
                   lyr.style.featureColors = {};
-                  features.forEach((f, i) => { lyr.style.featureColors[i] = tempColor(f.properties.temp_c); });
+                  features.forEach((f, i) => { lyr.style.featureColors[i] = tempColor(f.properties.temp_c, minT, maxT); });
                   lyr.labels = { enabled: true, field: 'label', size: 11, color: '#0f172a' };
                   rebuildLayer(lyr);
                 }
-                const temps = features.map(f => f.properties.temp_c);
-                appendChat('assistant', `Created live <b>Weather Map of ${place}</b> (${features.length} stations via Open-Meteo).<br/>Min: <b>${Math.min(...temps)}°C</b> · Max: <b>${Math.max(...temps)}°C</b>`, 'weather.done');
+                appendChat('assistant', `Created live <b>Weather Map of ${place}</b> (${minT}°C – ${maxT}°C). Tip: upload/show a district polygon layer to color districts directly!`, 'weather.done');
               } catch (err) {
                 appendChat('assistant', `Weather fetch failed: <code>${err.message}</code>`, 'weather.error');
               }
