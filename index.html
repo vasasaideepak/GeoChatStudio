@@ -1307,52 +1307,114 @@
         showToast('Workspace cleared', 'info');
       });
 
-      function renderLayerList() {
+function renderLayerList() {
         const list = document.getElementById('layerList');
         document.getElementById('layerCountBadge').textContent = state.layers.length;
         if (!state.layers.length) {
           list.innerHTML = '<div class="text-center text-xs text-slate-400 py-8 px-3">No layers loaded.<br/>Upload a Shapefile or GeoJSON to begin.</div>';
           return;
         }
+        const getFeatureLabel = (f, idx) => {
+          const p = f.properties || {};
+          return p.NAME_1 || p.NAME_2 || p.NAME_3 || p.ST_NM || p.DISTRICT || p.VARNAME_1 || p.name || p.NAME || p.title || `Feature ${idx + 1}`;
+        };
+
         list.innerHTML = [...state.layers].reverse().map(l => {
           const swatchHtml = l.geomType === 'Point'
             ? `<span class="w-4 h-4 rounded-full block" style="background:${l.style.fillColor};border:2px solid ${l.style.strokeColor}"></span>`
             : l.geomType === 'Line'
               ? `<span class="w-4 h-1.5 rounded-full block" style="background:${l.style.strokeColor}"></span>`
               : `<span class="w-4 h-4 rounded block" style="background:${l.style.fillColor};opacity:${Math.max(0.35, l.style.fillOpacity/100)};border:1.5px solid ${l.style.strokeColor}"></span>`;
+
+          const canExpand = l.geojson.features.length > 1;
+          const isExp = !!l.expanded;
+          const expandBtn = canExpand
+            ? `<button type="button" data-toggle-exp="${l.id}" class="w-4 h-4 rounded hover:bg-slate-200 text-slate-500 flex items-center justify-center text-[11px] font-bold shrink-0" title="${isExp ? 'Collapse features' : 'Expand features'}">${isExp ? '▾' : '▸'}</button>`
+            : `<span class="w-4 shrink-0"></span>`;
+
+          const subListHtml = (canExpand && isExp)
+            ? `<div class="mt-1.5 ml-6 pl-2 border-l-2 border-slate-200 max-h-40 overflow-y-auto space-y-0.5">
+                ${l.geojson.features.map((f, fi) => `
+                  <button type="button" data-feat-zoom="${l.id}" data-feat-idx="${fi}" class="w-full text-left px-1.5 py-0.5 rounded hover:bg-blue-50 text-[10px] text-slate-700 hover:text-blue-700 truncate block transition">
+                    ${getFeatureLabel(f, fi)}
+                  </button>`).join('')}
+               </div>`
+            : '';
+
           return `
-            <div class="p-2 rounded-xl border ${l.visible ? 'bg-white border-slate-200' : 'bg-slate-50 border-slate-200/70 opacity-70'} flex items-center justify-between gap-1.5 shadow-sm">
-              <div class="flex items-center gap-2 min-w-0 flex-1">
-                <input type="checkbox" data-vis="${l.id}" ${l.visible ? 'checked' : ''} class="accent-blue-600 w-3.5 h-3.5 shrink-0 cursor-pointer" title="Toggle visibility" />
-                <button type="button" data-sym="${l.id}" class="p-0.5 rounded hover:ring-2 hover:ring-blue-400 transition shrink-0 cursor-pointer" title="Click to edit Symbology & Labels">
-                  ${swatchHtml}
-                </button>
-                <div class="min-w-0 flex-1">
-                  <div class="text-xs font-semibold text-slate-900 truncate">${l.name}</div>
-                  <div class="flex items-center gap-1 mt-0.5">
-                    <span class="px-1 py-0.2 rounded bg-slate-100 text-slate-600 text-[9px] font-semibold">${l.geomType}</span>
-                    <span class="text-[10px] text-slate-500">${l.geojson.features.length}</span>
-                    ${l.labels.enabled ? '<span class="px-1 rounded bg-blue-50 text-blue-600 text-[9px] font-bold">ABC</span>' : ''}
+            <div class="p-2 rounded-xl border ${l.visible ? 'bg-white border-slate-200' : 'bg-slate-50 border-slate-200/70 opacity-70'} shadow-sm">
+              <div class="flex items-center justify-between gap-1">
+                <div class="flex items-center gap-1.5 min-w-0 flex-1">
+                  ${expandBtn}
+                  <input type="checkbox" data-vis="${l.id}" ${l.visible ? 'checked' : ''} class="accent-blue-600 w-3.5 h-3.5 shrink-0 cursor-pointer" title="Toggle visibility" />
+                  <button type="button" data-sym="${l.id}" class="p-0.5 rounded hover:ring-2 hover:ring-blue-400 transition shrink-0 cursor-pointer" title="Click to edit Symbology & Labels">
+                    ${swatchHtml}
+                  </button>
+                  <div class="min-w-0 flex-1">
+                    <div data-rename="${l.id}" title="Double-click to rename" class="text-xs font-semibold text-slate-900 truncate cursor-text hover:text-blue-700">${l.name}</div>
+                    <div class="flex items-center gap-1 mt-0.5">
+                      <span class="px-1 py-0.2 rounded bg-slate-100 text-slate-600 text-[9px] font-semibold">${l.geomType}</span>
+                      <span class="text-[10px] text-slate-500">${l.geojson.features.length}</span>
+                      ${l.labels.enabled ? '<span class="px-1 rounded bg-blue-50 text-blue-600 text-[9px] font-bold">ABC</span>' : ''}
+                    </div>
                   </div>
                 </div>
+                <div class="flex items-center gap-0.5 shrink-0">
+                  <button type="button" data-exp="${l.id}" class="w-6 h-6 rounded hover:bg-blue-50 text-slate-500 hover:text-blue-600 flex items-center justify-center" title="Export GeoJSON">
+                    <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 10v6m0 0l-3-3m3 3l3-3M5 20h14"/></svg>
+                  </button>
+                  <button type="button" data-attr="${l.id}" class="w-6 h-6 rounded hover:bg-teal-50 text-slate-500 hover:text-teal-600 flex items-center justify-center" title="Attribute Table">
+                    <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg>
+                  </button>
+                  <button type="button" data-zoom="${l.id}" class="w-6 h-6 rounded hover:bg-slate-100 text-slate-500 hover:text-blue-600 flex items-center justify-center" title="Zoom to layer">
+                    <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/></svg>
+                  </button>
+                  <button type="button" data-del="${l.id}" class="w-6 h-6 rounded hover:bg-red-50 text-slate-400 hover:text-red-600 flex items-center justify-center" title="Delete layer">
+                    <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2m-1 0v14a2 2 0 01-2 2H9a2 2 0 01-2-2V6"/></svg>
+                  </button>
+                </div>
               </div>
-              <div class="flex items-center gap-0.5 shrink-0">
-                <button type="button" data-exp="${l.id}" class="w-6 h-6 rounded hover:bg-blue-50 text-slate-500 hover:text-blue-600 flex items-center justify-center" title="Export GeoJSON">
-                  <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 10v6m0 0l-3-3m3 3l3-3M5 20h14"/></svg>
-                </button>
-                <button type="button" data-attr="${l.id}" class="w-6 h-6 rounded hover:bg-teal-50 text-slate-500 hover:text-teal-600 flex items-center justify-center" title="Attribute Table">
-                  <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg>
-                </button>
-                <button type="button" data-zoom="${l.id}" class="w-6 h-6 rounded hover:bg-slate-100 text-slate-500 hover:text-blue-600 flex items-center justify-center" title="Zoom to layer">
-                  <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/></svg>
-                </button>
-                <button type="button" data-del="${l.id}" class="w-6 h-6 rounded hover:bg-red-50 text-slate-400 hover:text-red-600 flex items-center justify-center" title="Delete layer">
-                  <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2m-1 0v14a2 2 0 01-2 2H9a2 2 0 01-2-2V6"/></svg>
-                </button>
-              </div>
+              ${subListHtml}
             </div>
           `;
         }).join('');
+
+        list.querySelectorAll('[data-toggle-exp]').forEach(el => el.addEventListener('click', () => {
+          const lyr = state.layers.find(l => l.id === el.dataset.toggleExp);
+          if (lyr) { lyr.expanded = !lyr.expanded; renderLayerList(); }
+        }));
+        list.querySelectorAll('[data-feat-zoom]').forEach(el => el.addEventListener('click', () => {
+          const lyr = state.layers.find(l => l.id === el.dataset.featZoom);
+          const idx = parseInt(el.dataset.featIdx, 10);
+          if (!lyr || !lyr.geojson.features[idx]) return;
+          try {
+            const tmp = L.geoJSON(lyr.geojson.features[idx]);
+            const b = tmp.getBounds();
+            if (b && b.isValid()) map.fitBounds(b, { padding: [40, 40], maxZoom: 12 });
+            showToast(`Zoomed to ${el.textContent.trim()}`, 'success');
+          } catch (_) {}
+        }));
+        list.querySelectorAll('[data-rename]').forEach(el => el.addEventListener('dblclick', () => {
+          const lyr = state.layers.find(l => l.id === el.dataset.rename);
+          if (!lyr) return;
+          const inp = document.createElement('input');
+          inp.type = 'text';
+          inp.value = lyr.name;
+          inp.className = 'w-full text-xs font-semibold text-slate-900 bg-white border border-blue-500 rounded px-1 py-0.5 outline-none';
+          el.replaceWith(inp);
+          inp.focus(); inp.select();
+          const commit = () => {
+            const v = inp.value.trim();
+            if (v) lyr.name = v;
+            renderLayerList();
+            saveState();
+          };
+          inp.addEventListener('blur', commit);
+          inp.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') { e.preventDefault(); commit(); }
+            if (e.key === 'Escape') renderLayerList();
+          });
+        }));
 
         list.querySelectorAll('[data-vis]').forEach(el => el.addEventListener('change', () => toggleLayerVisibility(el.dataset.vis)));
         list.querySelectorAll('[data-sym]').forEach(el => el.addEventListener('click', (e) => openPopover(el.dataset.sym, e.currentTarget)));
