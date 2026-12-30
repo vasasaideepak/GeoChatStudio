@@ -1400,21 +1400,7 @@ function renderLayerList() {
           }
           return keys.map(k => p[k]).find(v => typeof v === 'string' && v.trim()) || `Feature ${idx + 1}`;
         };
-          // 2. Auto-pick the most specific text field that varies across features
-          if (lyr && lyr.geojson && lyr.geojson.features.length > 1) {
-            const feats = lyr.geojson.features;
-            const preferred = Object.keys(p).filter(k => /(name|dist|taluk|mandal|village|ward|city|town|state|block|zone|label|title|id)/i.test(k));
-            const candidates = [...new Set([...preferred, ...Object.keys(p)])];
-            // Pick the first text field whose values are NOT all identical (skips NAME_1="Telangana" when clipping districts)
-            for (const k of candidates.reverse()) {
-              const vals = new Set(feats.slice(0, 25).map(ft => String(ft.properties?.[k] ?? '').trim()).filter(Boolean));
-              if (vals.size > 1 && isNaN(Number(String(p[k]).trim()))) return String(p[k]);
-            }
-          }
-          // 3. Fallback for single-feature layers
-          return p.NAME_3 || p.NAME_2 || p.DISTRICT || p.NAME_1 || p.ST_NM || p.name || p.NAME || p.title || Object.values(p).find(v => typeof v === 'string' && v.trim()) || `Feature ${idx + 1}`;
-        };
-
+          
         list.innerHTML = [...state.layers].reverse().map(l => {
           const swatchHtml = l.geomType === 'Point'
             ? `<span class="w-4 h-4 rounded-full block" style="background:${l.style.fillColor};border:2px solid ${l.style.strokeColor}"></span>`
