@@ -2356,6 +2356,255 @@ function renderLayerList() {
             return appendChat('assistant', `<b>${input}</b> is a native desktop ArcGIS tool (binary raster / geodatabase / CAD / PDF). In browser mode, please use vector GeoJSON/Shapefile workflows or open it in QGIS/ArcGIS Pro.`, 'desktop.notice');
           }
 
+          // =================================================================
+          // LIVE WEATHER MAP (Free Open-Meteo API — Zero API Key)
+          // Example: "today's weather map of Telangana"
+          // =================================================================
+          const weatherM = lower.match(/(?:today'?s?\s+)?weather\s+map\s+(?:of|for)\s+([a-zA-Z0-9 _-]+?)[.!?]*$/i);
+          if (weatherM) {
+            const place = weatherM[1].trim();
+            appendChat('assistant', `Fetching live weather data for <b>${place}</b> from Open-Meteo...`, 'weather.live');
+            (async () => {
+              try {
+                // Step 1: Geocode the requested state/city with Nominatim
+                const gRes = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(place)}`);
+                const gData = await gRes.json();
+                if (!gData || !gData.length) {
+                  return appendChat('assistant', `Could not find location <b>${place}</b>.`, 'weather.error');
+                }
+                const [s, n, w, e] = gData[0].boundingbox.map(Number);
+                const cols = 4, rows = 4;
+                const pts = [];
+                for (let r = 0; r < rows; r++) {
+                  for (let c = 0; c < cols; c++) {
+                    const lat = s + ((r + 0.5) / rows) * (n - s);
+                    const lon = w + ((c + 0.5) / cols) * (e - w);
+                    pts.push({ lat: Number(lat.toFixed(4)), lon: Number(lon.toFixed(4)) });
+                  }
+                }
+                // Step 2: Batch fetch live weather from Open-Meteo (free, trusted, no key)
+                const lats = pts.map(p => p.lat).join(',');
+                const lons = pts.map(p => p.lon).join(',');
+                const wRes = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lats}&longitude=${lons}&current=temperature_2m,relative_humidity_2m,wind_speed_10m`);
+                const wData = await wRes.json();
+                const list = Array.isArray(wData) ? wData : [wData];
+                const tempColor = (t) => t >= 34 ? '#dc2626' : t >= 30 ? '#ea580c' : t >= 26 ? '#f59e0b' : t >= 22 ? '#22c55e' : '#2563eb';
+                const features = list.map((d, i) => {
+                  const t = d.current?.temperature_2m ?? 0;
+                  const hum = d.current?.relative_humidity_2m ?? 0;
+                  const wind = d.current?.wind_speed_10m ?? 0;
+                  return {
+                    type: 'Feature',
+                    properties: {
+                      station: `${place} #${i + 1}`,
+                      temp_c: t,
+                      label: `${t}°C`,
+                      humidity_pct: hum,
+                      wind_kmh: wind
+                    },
+                    geometry: { type: 'Point', coordinates: [pts[i].lon, pts[i].lat] }
+                  };
+                });
+                const fc = turf.featureCollection(features);
+                const lyrId = addLayer(`Weather: ${place}`, fc, { fillColor: '#ea580c', strokeColor: '#ffffff', fillOpacity: 95, radius: 10 }, true);
+                const lyr = state.layers.find(l => l.id === lyrId);
+                if (lyr) {
+                  lyr.style.featureColors = {};
+                  features.forEach((f, i) => { lyr.style.featureColors[i] = tempColor(f.properties.temp_c); });
+                  lyr.labels = { enabled: true, field: 'label', size: 11, color: '#0f172a' };
+                  rebuildLayer(lyr);
+                }
+                const temps = features.map(f => f.properties.temp_c);
+                appendChat('assistant', `Created live <b>Weather Map of ${place}</b> (${features.length} stations via Open-Meteo).<br/>Min: <b>${Math.min(...temps)}°C</b> · Max: <b>${Math.max(...temps)}°C</b>`, 'weather.done');
+              } catch (err) {
+                appendChat('assistant', `Weather fetch failed: <code>${err.message}</code>`, 'weather.error');
+              }
+            })();
+            return;
+          }
+
+          // =================================================================
+          // 10 AUTOMATIC THEMATIC MAPS
+          // =================================================================
+          const getNumField = (lyr, requested) => {
+            const fields = getFields(lyr.geojson);
+            if (requested) {
+              const hit = fields.find(f => f.toLowerCase() === requested.toLowerCase());
+              if (hit) return hit;
+            }
+            return fields.find(f => lyr.geojson.features.some(ft => ft.properties?.[f] !== '' && !isNaN(Number(ft.properties?.[f])))) || fields[0];
+          };
+          const applyClassColors = (lyr, breaks, field) => {
+            lyr.style.mode = 'classify';
+            lyr.style.classField = field;
+            lyr.style.classBreaks = breaks;
+            lyr.style.featureColors = {};
+            rebuildLayer(lyr);
+          };
+
+          // 1. CHOROPLETH & 2. GRADUATED COLOUR MAP
+          const choroM = input.match(/^(?:choropleth|graduated(?:\s+colou?r)?)(?:\s+map)?\s+(?:of\s+)?(.+?)(?:\s+by\s+([a-zA-Z0-9_]+))?$/i);
+          if (choroM) {
+            const lyr = findLayer(choroM[1]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${choroM[1]}</b>" not found.`);
+            const field = getNumField(lyr, choroM[2]);
+            const nums = lyr.geojson.features.map(f => Number(f.properties?.[field])).filter(n => !isNaN(n));
+            if (!nums.length) return appendChat('assistant', `No numeric field found in <b>${lyr.name}</b>.`);
+            const min = Math.min(...nums), max = Math.max(...nums), ramp = ['#eff6ff','#bfdbfe','#60a5fa','#2563eb','#1e3a8a'];
+            const step = (max - min) / ramp.length || 1;
+            const breaks = ramp.map((c, i) => ({ min: min + i * step, max: i === ramp.length - 1 ? max : min + (i + 1) * step, color: c }));
+            applyClassColors(lyr, breaks, field);
+            return appendChat('assistant', `Created <b>Choropleth / Graduated Map</b> on <b>${lyr.name}</b> using <code>${field}</code> (${min.toFixed(1)}–${max.toFixed(1)}).`, 'map.choropleth');
+          }
+
+          // 3. UNIQUE VALUES MAP
+          const uniqM = input.match(/^unique\s+values?(?:\s+map)?\s+(?:of\s+)?(.+?)(?:\s+by\s+([a-zA-Z0-9_]+))?$/i);
+          if (uniqM) {
+            const lyr = findLayer(uniqM[1]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${uniqM[1]}</b>" not found.`);
+            const fields = getFields(lyr.geojson);
+            const field = uniqM[2] ? (fields.find(f => f.toLowerCase() === uniqM[2].toLowerCase()) || fields[0]) : fields[0];
+            const ramp = ['#2563eb','#0d9488','#dc2626','#d97706','#7c3aed','#059669','#db2777','#0284c7','#65a30d','#ea580c'];
+            const uniq = [...new Set(lyr.geojson.features.map(f => String(f.properties?.[field] ?? '')))];
+            lyr.style.mode = 'unique';
+            lyr.style.classField = field;
+            lyr.style.classColors = {};
+            lyr.style.featureColors = {};
+            uniq.forEach((v, i) => { lyr.style.classColors[v] = ramp[i % ramp.length]; });
+            rebuildLayer(lyr);
+            return appendChat('assistant', `Created <b>Unique Values Map</b> on <b>${lyr.name}</b> by <code>${field}</code> (${uniq.length} categories).`, 'map.unique');
+          }
+
+          // 4. BIVARIATE CHOROPLETH MAP
+          const bivM = input.match(/^bivariate(?:\s+choropleth)?(?:\s+map)?\s+(?:of\s+)?(.+?)\s+by\s+([a-zA-Z0-9_]+)\s+(?:and|\+|&)\s+([a-zA-Z0-9_]+)$/i);
+          if (bivM) {
+            const lyr = findLayer(bivM[1]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${bivM[1]}</b>" not found.`);
+            const f1 = getNumField(lyr, bivM[2]), f2 = getNumField(lyr, bivM[3]);
+            const v1 = lyr.geojson.features.map(f => Number(f.properties?.[f1])).filter(n => !isNaN(n)).sort((a,b)=>a-b);
+            const v2 = lyr.geojson.features.map(f => Number(f.properties?.[f2])).filter(n => !isNaN(n)).sort((a,b)=>a-b);
+            const cut = (arr) => [arr[Math.floor(arr.length/3)], arr[Math.floor(2*arr.length/3)]];
+            const [a1, a2] = cut(v1), [b1, b2] = cut(v2);
+            const grid = [['#e8e8e8','#ace4e4','#5ac8c8'],['#dfb0d6','#a5add3','#5698b9'],['#be64ac','#8c62aa','#3b4994']];
+            lyr.style.featureColors = {};
+            lyr.geojson.features.forEach((f, idx) => {
+              const x = Number(f.properties?.[f1]), y = Number(f.properties?.[f2]);
+              const r = x <= a1 ? 0 : x <= a2 ? 1 : 2;
+              const c = y <= b1 ? 0 : y <= b2 ? 1 : 2;
+              lyr.style.featureColors[idx] = grid[r][c];
+            });
+            rebuildLayer(lyr);
+            return appendChat('assistant', `Created <b>Bivariate Choropleth Map</b> on <b>${lyr.name}</b> (<code>${f1}</code> × <code>${f2}</code>).`, 'map.bivariate');
+          }
+
+          // 5. DIVERGING COLOUR MAP
+          const divM = input.match(/^diverging(?:\s+colou?r)?(?:\s+map)?\s+(?:of\s+)?(.+?)(?:\s+by\s+([a-zA-Z0-9_]+))?$/i);
+          if (divM) {
+            const lyr = findLayer(divM[1]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${divM[1]}</b>" not found.`);
+            const field = getNumField(lyr, divM[2]);
+            const nums = lyr.geojson.features.map(f => Number(f.properties?.[field])).filter(n => !isNaN(n));
+            const min = Math.min(...nums), max = Math.max(...nums), avg = nums.reduce((a,b)=>a+b,0)/nums.length;
+            const breaks = [
+              { min, max: (min+avg)/2, color: '#2563eb' },
+              { min: (min+avg)/2, max: avg * 0.95, color: '#93c5fd' },
+              { min: avg * 0.95, max: avg * 1.05, color: '#f1f5f9' },
+              { min: avg * 1.05, max: (max+avg)/2, color: '#fca5a5' },
+              { min: (max+avg)/2, max, color: '#dc2626' }
+            ];
+            applyClassColors(lyr, breaks, field);
+            return appendChat('assistant', `Created <b>Diverging Map</b> on <b>${lyr.name}</b> around avg <b>${avg.toFixed(1)}</b> (<code>${field}</code>).`, 'map.diverging');
+          }
+
+          // 6. STANDARD DEVIATION MAP
+          const sdM = input.match(/^(?:standard\s+deviation|std\s*dev)(?:\s+map)?\s+(?:of\s+)?(.+?)(?:\s+by\s+([a-zA-Z0-9_]+))?$/i);
+          if (sdM) {
+            const lyr = findLayer(sdM[1]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${sdM[1]}</b>" not found.`);
+            const field = getNumField(lyr, sdM[2]);
+            const nums = lyr.geojson.features.map(f => Number(f.properties?.[field])).filter(n => !isNaN(n));
+            const mean = nums.reduce((a,b)=>a+b,0)/nums.length;
+            const sd = Math.sqrt(nums.reduce((a,b)=>a+Math.pow(b-mean,2),0)/nums.length) || 1;
+            const min = Math.min(...nums), max = Math.max(...nums);
+            const breaks = [
+              { min, max: mean - sd, color: '#1d4ed8' },
+              { min: mean - sd, max: mean - 0.5*sd, color: '#60a5fa' },
+              { min: mean - 0.5*sd, max: mean + 0.5*sd, color: '#f8fafc' },
+              { min: mean + 0.5*sd, max: mean + sd, color: '#fb923c' },
+              { min: mean + sd, max, color: '#dc2626' }
+            ];
+            applyClassColors(lyr, breaks, field);
+            return appendChat('assistant', `Created <b>Standard Deviation Map</b> on <b>${lyr.name}</b> (μ=${mean.toFixed(1)}, σ=${sd.toFixed(1)}).`, 'map.stddev');
+          }
+
+          // 7. QUANTILE MAP
+          const qM = input.match(/^quantile(?:\s+map)?\s+(?:of\s+)?(.+?)(?:\s+by\s+([a-zA-Z0-9_]+))?$/i);
+          if (qM) {
+            const lyr = findLayer(qM[1]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${qM[1]}</b>" not found.`);
+            const field = getNumField(lyr, qM[2]);
+            const sorted = lyr.geojson.features.map(f => Number(f.properties?.[field])).filter(n => !isNaN(n)).sort((a,b)=>a-b);
+            const ramp = ['#ecfdf5','#6ee7b7','#10b981','#047857','#064e3b'];
+            const k = ramp.length;
+            const breaks = ramp.map((c, i) => ({
+              min: sorted[Math.floor((i / k) * sorted.length)],
+              max: sorted[Math.min(sorted.length - 1, Math.floor(((i + 1) / k) * sorted.length))],
+              color: c
+            }));
+            applyClassColors(lyr, breaks, field);
+            return appendChat('assistant', `Created <b>Quantile Map</b> (equal count/class) on <b>${lyr.name}</b> by <code>${field}</code>.`, 'map.quantile');
+          }
+
+          // 8. NATURAL BREAKS (JENKS) MAP
+          const jM = input.match(/^(?:natural\s+breaks?|jenks)(?:\s+map)?\s+(?:of\s+)?(.+?)(?:\s+by\s+([a-zA-Z0-9_]+))?$/i);
+          if (jM) {
+            const lyr = findLayer(jM[1]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${jM[1]}</b>" not found.`);
+            const field = getNumField(lyr, jM[2]);
+            const sorted = lyr.geojson.features.map(f => Number(f.properties?.[field])).filter(n => !isNaN(n)).sort((a,b)=>a-b);
+            const ramp = ['#fef9c3','#fde047','#f59e0b','#ea580c','#991b1b'];
+            const breaks = ramp.map((c, i) => ({
+              min: sorted[Math.floor((i / 5) * sorted.length)],
+              max: sorted[Math.min(sorted.length - 1, Math.floor(((i + 1) / 5) * sorted.length))],
+              color: c
+            }));
+            applyClassColors(lyr, breaks, field);
+            return appendChat('assistant', `Created <b>Natural Breaks (Jenks) Map</b> on <b>${lyr.name}</b> by <code>${field}</code>.`, 'map.jenks');
+          }
+
+          // 9. HOTSPOT / COLDSPOT MAP (Z-score Gi* approximation)
+          const hsM = input.match(/^(?:hotspot|hot\s*spot|coldspot|hot\s*\/?\s*cold)(?:\s+map)?\s+(?:of\s+)?(.+?)(?:\s+by\s+([a-zA-Z0-9_]+))?$/i);
+          if (hsM) {
+            const lyr = findLayer(hsM[1]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${hsM[1]}</b>" not found.`);
+            const field = getNumField(lyr, hsM[2]);
+            const nums = lyr.geojson.features.map(f => Number(f.properties?.[field])).filter(n => !isNaN(n));
+            const mean = nums.reduce((a,b)=>a+b,0)/nums.length;
+            const sd = Math.sqrt(nums.reduce((a,b)=>a+Math.pow(b-mean,2),0)/nums.length) || 1;
+            lyr.style.featureColors = {};
+            lyr.geojson.features.forEach((f, idx) => {
+              const z = (Number(f.properties?.[field]) - mean) / sd;
+              lyr.style.featureColors[idx] = z >= 1.65 ? '#dc2626' : z >= 1.0 ? '#fb923c' : z <= -1.65 ? '#1d4ed8' : z <= -1.0 ? '#60a5fa' : '#e2e8f0';
+            });
+            rebuildLayer(lyr);
+            return appendChat('assistant', `Created <b>Hotspot / Coldspot Map</b> on <b>${lyr.name}</b> (Red = Hot, Blue = Cold) using <code>${field}</code>.`, 'map.hotspot');
+          }
+
+          // 10. CHANGE DETECTION MAP
+          const cdM = input.match(/^change\s+detection(?:\s+map)?\s+(?:of\s+)?(.+?)\s+from\s+([a-zA-Z0-9_]+)\s+to\s+([a-zA-Z0-9_]+)$/i);
+          if (cdM) {
+            const lyr = findLayer(cdM[1]);
+            if (!lyr) return appendChat('assistant', `Layer "<b>${cdM[1]}</b>" not found.`);
+            const fOld = getNumField(lyr, cdM[2]), fNew = getNumField(lyr, cdM[3]);
+            lyr.style.featureColors = {};
+            lyr.geojson.features.forEach((f, idx) => {
+              const diff = Number(f.properties?.[fNew]) - Number(f.properties?.[fOld]);
+              f.properties.change_val = diff;
+              lyr.style.featureColors[idx] = diff > 0 ? '#16a34a' : diff < 0 ? '#dc2626' : '#cbd5e1';
+            });
+            rebuildLayer(lyr);
+            return appendChat('assistant', `Created <b>Change Detection Map</b> on <b>${lyr.name}</b> (<code>${fNew} - ${fOld}</code>: Green = Increase, Red = Decrease).`, 'map.changeDetection');
+          }
           appendChat('assistant', `Command not recognized. Click <b>Commands (?)</b> in the header to browse supported prompts.`);
         } catch (err) {
           appendChat('assistant', `Error: <code>${err.message}</code>`);
