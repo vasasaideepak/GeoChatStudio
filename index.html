@@ -271,6 +271,35 @@
     </div>
 
     <div class="p-3.5 space-y-3 text-xs max-h-[75vh] overflow-y-auto">
+      <div class="pb-2.5 border-b border-slate-200 space-y-2">
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="block text-[10px] font-bold uppercase text-slate-500 mb-1">Symbology</label>
+            <select id="popSymMode" class="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1 text-xs focus:outline-none focus:border-blue-600">
+              <option value="single">Single Symbol</option>
+              <option value="unique">Unique Values</option>
+              <option value="classify">Graduated (Classify)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-[10px] font-bold uppercase text-slate-500 mb-1">Color Ramp</label>
+            <select id="popRamp" class="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1 text-xs focus:outline-none focus:border-blue-600">
+              <option value="category">Category (Vivid)</option>
+              <option value="blues">Blues</option>
+              <option value="greens">Greens</option>
+              <option value="viridis">Viridis</option>
+              <option value="rdylgn">Red → Green</option>
+            </select>
+          </div>
+        </div>
+        <div id="popClassWrap" class="hidden space-y-1.5">
+          <div class="flex items-center gap-1.5">
+            <select id="popClassField" class="flex-1 bg-slate-50 border border-slate-300 rounded-lg px-2 py-1 text-xs"></select>
+            <button id="btnApplyRamp" type="button" class="px-2 py-1 rounded-lg bg-slate-900 text-white text-[10px] font-semibold hover:bg-slate-700 shrink-0">Apply Ramp</button>
+          </div>
+          <div id="popClassList" class="max-h-28 overflow-y-auto space-y-1 border border-slate-200 rounded-lg p-1.5 bg-slate-50"></div>
+        </div>
+      </div>
       <div>
         <div class="flex items-center justify-between mb-1">
           <label class="font-semibold text-slate-700">Fill Color</label>
@@ -1172,22 +1201,53 @@
         return (r * 299 + g * 587 + b * 114) / 1000 > 160;
       }
 
+function getFeatureColor(feature, idx, style) {
+        if (style.featureColors && style.featureColors[idx]) return style.featureColors[idx];
+        if (style.mode === 'unique' && style.classField && style.classColors) {
+          const val = String(feature.properties?.[style.classField] ?? '');
+          if (style.classColors[val]) return style.classColors[val];
+        }
+        if (style.mode === 'classify' && style.classField && Array.isArray(style.classBreaks)) {
+          const num = Number(feature.properties?.[style.classField]);
+          if (!isNaN(num)) {
+            for (const b of style.classBreaks) {
+              if (num >= b.min && num <= b.max) return b.color;
+            }
+          }
+        }
+        return style.fillColor;
+      }
+
       function createLeafletLayer(name, geojson, style, labels) {
+        const hiddenSet = new Set(style.hiddenFeatures || []);
         return L.geoJSON(geojson, {
-          style: () => ({
-            color: style.strokeColor,
-            weight: style.weight,
-            fillColor: style.fillColor,
-            fillOpacity: style.fillOpacity / 100
-          }),
-          pointToLayer: (feature, latlng) => L.circleMarker(latlng, {
-            radius: style.radius || 7,
-            fillColor: style.fillColor,
-            color: style.strokeColor,
-            weight: style.weight,
-            fillOpacity: Math.max(0.1, style.fillOpacity / 100)
-          }),
+          filter: (feature) => {
+            const idx = geojson.features.indexOf(feature);
+            return !hiddenSet.has(idx);
+          },
+          style: (feature) => {
+            const idx = geojson.features.indexOf(feature);
+            const fc = getFeatureColor(feature, idx, style);
+            return {
+              color: style.mode === 'single' ? style.strokeColor : '#ffffff',
+              weight: style.weight,
+              fillColor: fc,
+              fillOpacity: style.fillOpacity / 100
+            };
+          },
+          pointToLayer: (feature, latlng) => {
+            const idx = geojson.features.indexOf(feature);
+            const fc = getFeatureColor(feature, idx, style);
+            return L.circleMarker(latlng, {
+              radius: style.radius || 7,
+              fillColor: fc,
+              color: style.strokeColor,
+              weight: style.weight,
+              fillOpacity: Math.max(0.1, style.fillOpacity / 100)
+            });
+          },
           onEachFeature: (feature, layer) => {
+            const idx = geojson.features.indexOf(feature);
             layer.bindPopup(buildPopupHtml(name, feature.properties));
             layer.on('click', () => {
               if (state.activeTool !== 'select') return;
@@ -1195,10 +1255,11 @@
                 try { state.selectedLayer.setStyle(state.selectedOrigStyle); } catch (_) {}
               }
               if (layer.setStyle) {
+                const fc = getFeatureColor(feature, idx, style);
                 state.selectedOrigStyle = {
-                  color: style.strokeColor,
+                  color: style.mode === 'single' ? style.strokeColor : '#ffffff',
                   weight: style.weight,
-                  fillColor: style.fillColor,
+                  fillColor: fc,
                   fillOpacity: style.fillOpacity / 100
                 };
                 state.selectedLayer = layer;
@@ -1332,12 +1393,20 @@ function renderLayerList() {
             ? `<button type="button" data-toggle-exp="${l.id}" class="w-4 h-4 rounded hover:bg-slate-200 text-slate-500 flex items-center justify-center text-[11px] font-bold shrink-0" title="${isExp ? 'Collapse features' : 'Expand features'}">${isExp ? '▾' : '▸'}</button>`
             : `<span class="w-4 shrink-0"></span>`;
 
+          const hiddenArr = l.style.hiddenFeatures || [];
           const subListHtml = (canExpand && isExp)
-            ? `<div class="mt-1.5 ml-6 pl-2 border-l-2 border-slate-200 max-h-40 overflow-y-auto space-y-0.5">
-                ${l.geojson.features.map((f, fi) => `
-                  <button type="button" data-feat-zoom="${l.id}" data-feat-idx="${fi}" class="w-full text-left px-1.5 py-0.5 rounded hover:bg-blue-50 text-[10px] text-slate-700 hover:text-blue-700 truncate block transition">
-                    ${getFeatureLabel(f, fi)}
-                  </button>`).join('')}
+            ? `<div class="mt-1.5 ml-5 pl-2 border-l-2 border-slate-200 max-h-44 overflow-y-auto space-y-1">
+                ${l.geojson.features.map((f, fi) => {
+                  const isVis = !hiddenArr.includes(fi);
+                  const fColor = getFeatureColor(f, fi, l.style);
+                  return `<div class="flex items-center gap-1.5 text-[10px]">
+                    <input type="checkbox" data-feat-vis="${l.id}" data-feat-idx="${fi}" ${isVis ? 'checked' : ''} class="accent-blue-600 w-3 h-3 shrink-0 cursor-pointer" title="Show / Hide feature" />
+                    <input type="color" data-feat-col="${l.id}" data-feat-idx="${fi}" value="${fColor}" class="w-3.5 h-3.5 rounded border border-slate-300 cursor-pointer p-0 bg-white shrink-0" title="Change feature color" />
+                    <button type="button" data-feat-zoom="${l.id}" data-feat-idx="${fi}" class="flex-1 text-left px-1 py-0.5 rounded hover:bg-blue-50 ${isVis ? 'text-slate-700' : 'text-slate-400 line-through'} hover:text-blue-700 truncate transition">
+                      ${getFeatureLabel(f, fi)}
+                    </button>
+                  </div>`;
+                }).join('')}
                </div>`
             : '';
 
@@ -1393,6 +1462,24 @@ function renderLayerList() {
             if (b && b.isValid()) map.fitBounds(b, { padding: [40, 40], maxZoom: 12 });
             showToast(`Zoomed to ${el.textContent.trim()}`, 'success');
           } catch (_) {}
+        }));
+  list.querySelectorAll('[data-feat-vis]').forEach(el => el.addEventListener('change', () => {
+          const lyr = state.layers.find(l => l.id === el.dataset.featVis);
+          const idx = parseInt(el.dataset.featIdx, 10);
+          if (!lyr) return;
+          lyr.style.hiddenFeatures = lyr.style.hiddenFeatures || [];
+          const pos = lyr.style.hiddenFeatures.indexOf(idx);
+          if (el.checked && pos !== -1) lyr.style.hiddenFeatures.splice(pos, 1);
+          if (!el.checked && pos === -1) lyr.style.hiddenFeatures.push(idx);
+          rebuildLayer(lyr);
+        }));
+        list.querySelectorAll('[data-feat-col]').forEach(el => el.addEventListener('input', () => {
+          const lyr = state.layers.find(l => l.id === el.dataset.featCol);
+          const idx = parseInt(el.dataset.featIdx, 10);
+          if (!lyr) return;
+          lyr.style.featureColors = lyr.style.featureColors || {};
+          lyr.style.featureColors[idx] = el.value;
+          rebuildLayer(lyr);
         }));
         list.querySelectorAll('[data-rename]').forEach(el => el.addEventListener('dblclick', () => {
           const lyr = state.layers.find(l => l.id === el.dataset.rename);
@@ -1481,6 +1568,70 @@ function renderLayerList() {
         state.activePopoverId = null;
         popover.classList.add('hidden');
       }
+      const COLOR_RAMPS = {
+        category: ['#2563eb','#0d9488','#dc2626','#d97706','#7c3aed','#059669','#db2777','#0284c7','#65a30d','#ea580c','#4f46e5','#0891b2'],
+        blues: ['#dbeafe','#93c5fd','#60a5fa','#3b82f6','#2563eb','#1d4ed8','#1e40af','#1e3a8a'],
+        greens: ['#dcfce7','#86efac','#4ade80','#22c55e','#16a34a','#15803d','#166534','#14532d'],
+        viridis: ['#440154','#414487','#2a788e','#22a884','#7ad151','#fde725'],
+        rdylgn: ['#dc2626','#ea580c','#f59e0b','#eab308','#84cc16','#22c55e','#16a34a']
+      };
+
+      function buildSymClasses(lyr) {
+        const mode = document.getElementById('popSymMode').value;
+        const ramp = COLOR_RAMPS[document.getElementById('popRamp').value] || COLOR_RAMPS.category;
+        const field = document.getElementById('popClassField').value;
+        lyr.style.mode = mode;
+        lyr.style.classField = field;
+        lyr.style.featureColors = {};
+        const listEl = document.getElementById('popClassList');
+        if (mode === 'unique' && field) {
+          const uniq = [...new Set(lyr.geojson.features.map(f => String(f.properties?.[field] ?? '')))];
+          lyr.style.classColors = {};
+          uniq.forEach((v, i) => { lyr.style.classColors[v] = ramp[i % ramp.length]; });
+          listEl.innerHTML = uniq.map(v => `
+            <div class="flex items-center gap-1.5 text-[10px]">
+              <input type="color" data-cls-val="${v.replace(/"/g,'&quot;')}" value="${lyr.style.classColors[v]}" class="w-4 h-4 rounded border border-slate-300 cursor-pointer p-0 shrink-0" />
+              <span class="truncate text-slate-700">${v || '(empty)'}</span>
+            </div>`).join('');
+          listEl.querySelectorAll('[data-cls-val]').forEach(inp => inp.addEventListener('input', () => {
+            lyr.style.classColors[inp.dataset.clsVal] = inp.value;
+            rebuildLayer(lyr);
+          }));
+        } else if (mode === 'classify' && field) {
+          const nums = lyr.geojson.features.map(f => Number(f.properties?.[field])).filter(n => !isNaN(n));
+          if (!nums.length) { listEl.innerHTML = '<div class="text-[10px] text-red-500">Pick a numeric field</div>'; return; }
+          const min = Math.min(...nums), max = Math.max(...nums), k = Math.min(5, ramp.length);
+          const step = (max - min) / k || 1;
+          lyr.style.classBreaks = Array.from({ length: k }, (_, i) => ({
+            min: min + i * step, max: i === k - 1 ? max : min + (i + 1) * step, color: ramp[Math.floor((i / k) * ramp.length)]
+          }));
+          listEl.innerHTML = lyr.style.classBreaks.map((b, i) => `
+            <div class="flex items-center gap-1.5 text-[10px]">
+              <input type="color" data-brk-idx="${i}" value="${b.color}" class="w-4 h-4 rounded border border-slate-300 cursor-pointer p-0 shrink-0" />
+              <span class="font-mono text-slate-700">${b.min.toFixed(1)} – ${b.max.toFixed(1)}</span>
+            </div>`).join('');
+          listEl.querySelectorAll('[data-brk-idx]').forEach(inp => inp.addEventListener('input', () => {
+            lyr.style.classBreaks[Number(inp.dataset.brkIdx)].color = inp.value;
+            rebuildLayer(lyr);
+          }));
+        }
+        rebuildLayer(lyr);
+      }
+
+      document.getElementById('popSymMode').addEventListener('change', () => {
+        const lyr = state.layers.find(l => l.id === state.activePopoverId);
+        if (!lyr) return;
+        const m = document.getElementById('popSymMode').value;
+        document.getElementById('popClassWrap').classList.toggle('hidden', m === 'single');
+        const fields = getFields(lyr.geojson);
+        document.getElementById('popClassField').innerHTML = fields.map(f => `<option value="${f}">${f}</option>`).join('');
+        if (m !== 'single') buildSymClasses(lyr);
+        else { lyr.style.mode = 'single'; rebuildLayer(lyr); }
+      });
+      document.getElementById('btnApplyRamp').addEventListener('click', () => {
+        const lyr = state.layers.find(l => l.id === state.activePopoverId);
+        if (lyr) buildSymClasses(lyr);
+      });
       function applyPopoverChanges() {
         const lyr = state.layers.find(l => l.id === state.activePopoverId);
         if (!lyr) return;
